@@ -327,6 +327,23 @@ class LicenciaAnualAdelantadaTest(TestCase):
 
         self.assertEqual(balance_tipo(self.agente, self.tipo_anual, 2024)["correspondientes"], 49)
 
+    def test_adelanto_sin_fecha_ingreso_explica_el_motivo_y_no_congela_cupo(self):
+        self.agente.fecha_ingreso = None
+        self.agente.save()
+        licencia = LicenciaPermiso(
+            licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_adelantada,
+            licenciapermiso_fecha_desde=date(2025, 8, 18), licenciapermiso_cantidad=5,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            licencia.full_clean()
+        self.assertIn("fecha de ingreso", str(ctx.exception))
+        self.assertFalse(PeriodoLicenciaAgente.objects.filter(periodolicenciaagente_agente=self.agente).exists())
+
+        self.agente.fecha_ingreso = date(2000, 1, 1)
+        self.agente.save()
+        self._guardar(self.tipo_adelantada, date(2025, 8, 18), 5)
+        self.assertEqual(balance_tipo(self.agente, self.tipo_adelantada, 2025)["disponibles"], 44)
+
     def test_clean_falla_si_no_existe_periodo(self):
         licencia = LicenciaPermiso(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,

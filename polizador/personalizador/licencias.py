@@ -84,7 +84,15 @@ def get_or_create_periodo_agente(agente, periodo):
     `dias_licencia_ordinaria_correspondientes` y se guarda; llamadas siguientes
     siempre devuelven el valor ya guardado, sin recalcular -- para que una
     corrección posterior de `agente.fecha_ingreso` no altere retroactivamente
-    balances de períodos ya otorgados."""
+    balances de períodos ya otorgados.
+
+    Sin `agente.fecha_ingreso` no se congela nada (devuelve el snapshot existente o
+    None): el cálculo daría 0 días y quedaría fijo aunque después se cargue la fecha."""
+    if not agente.fecha_ingreso:
+        existente = PeriodoLicenciaAgente.objects.filter(
+            periodolicenciaagente_agente=agente, periodolicenciaagente_periodo=periodo,
+        ).first()
+        return existente, False
     return PeriodoLicenciaAgente.objects.get_or_create(
         periodolicenciaagente_agente=agente,
         periodolicenciaagente_periodo=periodo,

@@ -930,6 +930,12 @@ class LicenciaPermiso(models.Model):
                         if anterior and not anterior[1]:
                             disponible += anterior[0]
                     if self.licenciapermiso_cantidad > disponible:
+                        if not self.licenciapermiso_agente.fecha_ingreso:
+                            raise ValidationError({"licenciapermiso_cantidad": (
+                                "El agente no tiene cargada la fecha de ingreso, por lo que no se puede "
+                                "calcular su cupo de licencia anual. Cárguela en la ficha del agente y "
+                                "vuelva a intentar."
+                            )})
                         raise ValidationError({"licenciapermiso_cantidad": f"Supera el cupo disponible para adelantar ({disponible})."})
 
                 # No permitir adelantar contra el período de este fecha_desde (P)
