@@ -28,7 +28,7 @@ from personalizador.models import (
 )
 from personalizador.licencias import (
     balance_tipo, resumen_agente, saldos_pendientes_agente,
-    LICENCIA_IMPORTADA_MOTIVO_PREFIJO,
+    LICENCIAS_IMPORTADAS_PREFIJOS,
 )
 
 User = get_user_model()
@@ -917,7 +917,10 @@ register_simple_datatable(
     default_order="-licenciapermiso_fecha_desde",
     queryset=LicenciaPermiso.objects.select_related("licenciapermiso_agente", "licenciapermiso_tipo").annotate(
         licenciapermiso_importada=Case(
-            When(licenciapermiso_motivo__startswith=LICENCIA_IMPORTADA_MOTIVO_PREFIJO, then=Value(True)),
+            When(
+                Q.create([("licenciapermiso_motivo__startswith", p) for p in LICENCIAS_IMPORTADAS_PREFIJOS], connector=Q.OR),
+                then=Value(True),
+            ),
             default=Value(False), output_field=BooleanField(),
         ),
     ),

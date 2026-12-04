@@ -1059,7 +1059,7 @@ class LicenciaPermisoBalanceAPITest(TestCase):
 
         licencia = LicenciaPermiso(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,
-            licenciapermiso_fecha_desde=date(2026, 1, 5), licenciapermiso_fecha_hasta=date(2026, 1, 14),
+            licenciapermiso_fecha_desde=date(2026, 12, 16), licenciapermiso_fecha_hasta=date(2026, 12, 25),
             licenciapermiso_cantidad=10,
         )
         licencia.full_clean()
