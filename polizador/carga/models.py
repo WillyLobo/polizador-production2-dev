@@ -7,7 +7,7 @@ from django.contrib.gis.db import models as gis_models
 from django.urls import reverse
 from simple_history.models import HistoricalRecords
 from core.history import M2MHistoricalRecords
-from django.db.models import Sum, F, FloatField, Max, Q, OuterRef, Subquery
+from django.db.models import Sum, F, FloatField, Max, Q, OuterRef, Subquery, Prefetch
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.core.exceptions import ValidationError
 from uuid_utils import compat
@@ -655,6 +655,66 @@ def obras_con_acumulado_anotado(queryset):
     )
 
 
+def _ficha_obra_prefetch():
+    """Relaciones que recorre partials/ficha-obra.html (contratos/montos, plan vigente con
+    rubros/etapas/items/fojas, etc.), para que renderizarla no dispare N+1 queries."""
+    return [
+        "obra_localidad_m",
+        "obra_inspector",
+        "documentos_obra",
+        Prefetch(
+            "contrato_set",
+            queryset=Contrato.objects.prefetch_related(
+                Prefetch(
+                    "contratomonto_set",
+                    queryset=ContratoMonto.objects.select_related(
+                        "contratomonto_rubro", "contratomonto_financiamiento"
+                    ),
+                ),
+                Prefetch(
+                    "documentos_contrato",
+                    queryset=ContratosDigitales.objects.select_related("contratodigital_tipo"),
+                ),
+            ),
+        ),
+        "certificado_set__certificado_rubro_db",
+        Prefetch(
+            "plandetrabajos_set",
+            queryset=PlanDeTrabajos.objects.prefetch_related(
+                Prefetch(
+                    "rubros",
+                    queryset=PlanDeTrabajosRubro.objects.select_related(
+                        "rubro_contratomonto", "rubro_certificado_rubro"
+                    ).annotate(
+                        # Misma cotización que Uvi.pesos_equivalentes (vigente a la fecha o
+                        # la anterior más cercana), leída por monto_base_pesos().
+                        rubro_uvi_valor_anotado=Subquery(
+                            Uvi.objects.filter(
+                                uvi_fecha__lte=OuterRef("rubro_contratomonto__contratomonto_uvi_fecha")
+                            ).order_by("-uvi_fecha").values("uvi_valor")[:1]
+                        ),
+                    ),
+                ),
+                "rubros__items",
+                "rubros__etapas__items",
+                "rubros__fojas__items",
+                "rubros__fojas__foja_inspector",
+            ),
+        ),
+    ]
+
+
+def obras_con_ficha_prefetch(queryset):
+    """Precarga todo lo que necesita partials/ficha-obra.html, también para las obras
+    adicionales (obra_madre), que se renderizan con la misma ficha."""
+    return queryset.select_related(
+        "obra_empresa", "obra_programa", "obra_conjunto"
+    ).prefetch_related(
+        *_ficha_obra_prefetch(),
+        Prefetch("obra_madre", queryset=Obra.objects.prefetch_related(*_ficha_obra_prefetch())),
+    )
+
+
 class ObraDocumento(models.Model):
     class Meta:
         verbose_name = "Documento de Obra"
@@ -1250,7 +1310,13 @@ class PlanDeTrabajosRubro(models.Model):
         if self.rubro_contratomonto_id:
             cm = self.rubro_contratomonto
             if cm.contratomonto_uvi:
-                pesos = Uvi.pesos_equivalentes(cm.contratomonto_uvi, cm.contratomonto_uvi_fecha)
+                if hasattr(self, "rubro_uvi_valor_anotado"):
+                    # Precargado por obras_con_ficha_prefetch: evita una query de cotización
+                    # por rubro (y por Etapa, vía etapa_monto_pesos) al renderizar la ficha.
+                    tasa = self.rubro_uvi_valor_anotado
+                    pesos = cm.contratomonto_uvi * tasa if tasa is not None and cm.contratomonto_uvi_fecha else None
+                else:
+                    pesos = Uvi.pesos_equivalentes(cm.contratomonto_uvi, cm.contratomonto_uvi_fecha)
                 return pesos if pesos is not None else cm.contratomonto_pesos
             return cm.contratomonto_pesos
         return self.rubro_presupuesto
@@ -1267,9 +1333,7 @@ class PlanDeTrabajosRubro(models.Model):
         propósito (los montos cambian con la adenda), así que la ficha de la obra lo avisa."""
         contrato_vigente = self.rubro_plan.trabajos_obra.contrato_vigente()
         if self.rubro_certificado_rubro_id:
-            if contrato_vigente is None or not ContratoMonto.objects.filter(
-                contratomonto_contrato=contrato_vigente, contratomonto_rubro_id=self.rubro_certificado_rubro_id
-            ).exists():
+            if contrato_vigente is None or not self._contrato_tiene_montos_del_rubro(contrato_vigente):
                 return f"El contrato vigente no tiene montos para el rubro {self.rubro_certificado_rubro}."
             return None
         if self.rubro_contratomonto_id:
@@ -1277,6 +1341,18 @@ class PlanDeTrabajosRubro(models.Model):
                 return "Vinculado a un monto de un contrato que ya no es el vigente."
             return None
         return "Sin monto de contrato vinculado: no se van a poder generar certificados."
+
+    def _contrato_tiene_montos_del_rubro(self, contrato):
+        """Si contratomonto_set ya vino precargado (ficha de la obra), se busca en memoria
+        en vez de lanzar un .exists() por rubro."""
+        if "contratomonto_set" in getattr(contrato, "_prefetched_objects_cache", {}):
+            return any(
+                cm.contratomonto_rubro_id == self.rubro_certificado_rubro_id
+                for cm in contrato.contratomonto_set.all()
+            )
+        return ContratoMonto.objects.filter(
+            contratomonto_contrato=contrato, contratomonto_rubro_id=self.rubro_certificado_rubro_id
+        ).exists()
 
     def comparacion_etapas_fojas(self):
         """Empareja cada Etapa proyectada con la Foja de igual posición, para ver el
