@@ -177,15 +177,24 @@ def resolver_periodo_para_licencia(tipo, fecha_desde):
 
 
 def antiguedad_meses(agente, hasta):
-    """Antigüedad del agente (en meses completos) a la fecha `hasta`, tomando
-    `agente.fecha_ingreso` como inicio. Devuelve 0 si no hay fecha de ingreso cargada."""
+    """Antigüedad del agente (en meses completos) a la fecha `hasta`: los meses
+    completos desde `agente.fecha_ingreso` más los aportes reconocidos por sus
+    instrumentos legales (Ley/Resolución y ANSES; 30 días = 1 mes, como en
+    `Agente.antiguedad`). El tramo propio se cuenta en meses calendario completos, sin
+    redondear sus días sueltos: si no, 5 meses y 30 días superarían los 6 meses del
+    Art. 8. Devuelve 0 si no hay fecha de ingreso cargada."""
     ingreso = agente.fecha_ingreso
     if not ingreso:
         return 0
     meses = (hasta.year - ingreso.year) * 12 + (hasta.month - ingreso.month)
     if hasta.day < ingreso.day:
         meses -= 1
-    return max(meses, 0)
+    meses = max(meses, 0)
+    aportes_meses = aportes_dias = 0
+    for fila in agente.instrumentos_legales.all():
+        aportes_meses += fila.anios * 12 + fila.meses
+        aportes_dias += fila.dias
+    return meses + aportes_meses + aportes_dias // 30
 
 
 def dias_licencia_ordinaria_correspondientes(agente, anio):

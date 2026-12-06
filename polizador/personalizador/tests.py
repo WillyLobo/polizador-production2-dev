@@ -56,6 +56,19 @@ class DiasLicenciaOrdinariaTest(TestCase):
         agente = self._agente(date(2000, 1, 1))
         self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 49)
 
+    def test_aportes_reconocidos_suman_al_cupo(self):
+        # Ingreso 2019 (5 años al 31/12/2024 -> 23 días) + 5 años y 12 meses de aportes
+        # (30 días = 1 mes) -> 11 años -> 42 días.
+        agente = self._agente(date(2019, 12, 31))
+        agente.instrumentos_legales.create(concepto="aportes_anses", anios=5, meses=11, dias=30)
+        self.assertEqual(antiguedad_meses(agente, date(2024, 12, 31)), 11 * 12)
+        self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 42)
+
+    def test_aportes_no_cuentan_sin_fecha_ingreso(self):
+        agente = self._agente(None)
+        agente.instrumentos_legales.create(concepto="aportes_anses", anios=20)
+        self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 0)
+
     def test_sin_fecha_ingreso(self):
         agente = self._agente(None)
         self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 0)
