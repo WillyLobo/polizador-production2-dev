@@ -5,14 +5,14 @@ cantidad de días/horas correspondientes, usados y disponibles para un tipo de
 licencia/permiso en un año calendario dado.
 
 Los 3 tipos "año-vencido" (Anual, Anual Proporcional y Anual de Invierno) anclan su
-año a un `PeriodoLicencia` explícito (`personalizador.models.PeriodoLicencia`), en vez
-de inferirlo implícitamente de `licenciapermiso_fecha_desde.year`. Anual y Anual
+año a un `PeriodoLicencia` explícito (`personalizador.models.PeriodoLicencia`), que se
+resuelve a partir de la fecha de la licencia con `periodo_para_fecha`. Anual y Anual
 Proporcional además COMPARTEN el mismo `PeriodoLicencia` de un año dado: Anual
 Proporcional (Art. 10) no tiene cupo propio, adelanta días del mismo pozo de la Anual
 Ordinaria (Art. 7) — ver `periodo_objetivo`. El resto de los tipos (Permisos, Motivos
 de Salud, etc.) sigue infiriendo el año directamente de `fecha_desde.year`, como antes.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from django.core.exceptions import ValidationError
 
@@ -29,17 +29,19 @@ LICENCIA_ANUAL_ADELANTADA_NOMBRE = "Anual Proporcional"
 # tanto desde el comando como desde las vistas sin depender de un modulo de
 # management command.
 LICENCIA_IMPORTADA_MOTIVO_PREFIJO = "[Importado control_licencias.xlsx]"
+# Idem para personalizador.management.commands.importar_registro_licencias (registro
+# día a día exportado del sistema de asistencia, con fechas reales y DNI).
+LICENCIA_REGISTRO_MOTIVO_PREFIJO = "[Importado registro_licencias.xlsx]"
+LICENCIAS_IMPORTADAS_PREFIJOS = (LICENCIA_IMPORTADA_MOTIVO_PREFIJO, LICENCIA_REGISTRO_MOTIVO_PREFIJO)
 
-# tipo.tipolicenciapermiso_nombre -> PeriodoLicencia.categoria. Los 3 tipos apuntan
-# al período de su propio fecha_desde.year (año de devengamiento, "año vencido": el
+# tipo.tipolicenciapermiso_nombre -> PeriodoLicencia.categoria. "Año vencido": el
 # período <año> recién abre el 15/12/<año> y se goza mayormente en <año + 1>, pero
-# sigue siendo el período <año>). Anual Proporcional (Art. 10) es un adelanto sobre
-# el mismo pozo de Anual (Art. 7) -- por eso comparten categoría LOR_ANUAL en vez de
-# tener cupo propio; Invierno usa su propia categoría porque no comparte ese pozo.
-# Nota: la planilla de RRHH (ver importar_control_licencias.py) rotula la columna de
-# adelanto con año+1 (ej. "adelanto 2026" en la hoja "L.O.A. 2025"), pero es una
-# etiqueta coloquial por el año en que mayormente se goza, no el año de devengamiento
-# -- el período sigue siendo el de fecha_desde.year.
+# sigue siendo el período <año> -- por eso una Anual (Art. 7) va al período ya
+# abierto a su fecha_desde (ver `periodo_para_fecha`), mientras que Anual Proporcional
+# (Art. 10, el adelanto que se toma ANTES de esa apertura) e Invierno van al período
+# de su propio fecha_desde.year. Anual Proporcional es un adelanto sobre el mismo pozo
+# de Anual -- por eso comparten categoría LOR_ANUAL en vez de tener cupo propio;
+# Invierno usa su propia categoría porque no comparte ese pozo.
 _MAPEO_CATEGORIA = {
     LICENCIA_ANUAL_ORDINARIA_NOMBRE: "LOR_ANUAL",
     LICENCIA_ANUAL_ADELANTADA_NOMBRE: "LOR_ANUAL",
@@ -61,9 +63,10 @@ def _tipo_anual_ordinaria():
 
 def periodo_objetivo(tipo_nombre, anio_base):
     """(categoria, anio) del PeriodoLicencia que corresponde a `tipo_nombre` cuando
-    `anio_base` es el año de referencia (típicamente fecha_desde.year, o el `anio`
-    pasado por un caller de reporting como balance_tipo/dias_usados). Devuelve None
-    si `tipo_nombre` no es uno de los 3 tipos año-vencido."""
+    `anio_base` es el año del período (el `anio` de un caller de reporting como
+    balance_tipo/dias_usados). Para resolverlo a partir de la fecha de una licencia
+    usar `periodo_para_fecha`. Devuelve None si `tipo_nombre` no es uno de los 3
+    tipos año-vencido."""
     categoria = _MAPEO_CATEGORIA.get(tipo_nombre)
     if categoria is None:
         return None
@@ -77,6 +80,33 @@ def get_periodo(categoria, anio):
     ).first()
 
 
+def apertura_periodo_anual(anio):
+    """Fecha de apertura del período LOR_ANUAL <anio>: la cargada en el
+    PeriodoLicencia si existe, si no la de la ley (15/12/<anio>)."""
+    periodo = get_periodo("LOR_ANUAL", anio)
+    if periodo and periodo.periodolicencia_apertura:
+        return periodo.periodolicencia_apertura
+    return date(anio, 12, 15)
+
+
+def periodo_para_fecha(tipo_nombre, fecha):
+    """(categoria, anio) del PeriodoLicencia al que corresponde una licencia de
+    `tipo_nombre` que empieza en `fecha`, o None si no es un tipo año-vencido.
+
+    Una Anual (Art. 7) se goza con el período ya abierto a esa fecha: el de
+    fecha.year si su apertura ya pasó (ej. 20/12/2025 -> 2025), si no el del año
+    anterior (ej. 10/03/2026 -> 2025). Anual Proporcional (Art. 10) es justamente el
+    adelanto del período de fecha.year antes de que abra, e Invierno no cruza de año:
+    ambos van al período de fecha.year."""
+    resultado = periodo_objetivo(tipo_nombre, fecha.year)
+    if resultado is None:
+        return None
+    categoria, anio = resultado
+    if tipo_nombre == LICENCIA_ANUAL_ORDINARIA_NOMBRE and fecha < apertura_periodo_anual(anio):
+        anio -= 1
+    return categoria, anio
+
+
 def get_or_create_periodo_agente(agente, periodo):
     """Congelado perezoso del cupo por antigüedad de `agente` contra `periodo`
     (solo tiene sentido para periodo.categoria == "LOR_ANUAL": Invierno no tiene
@@ -84,7 +114,15 @@ def get_or_create_periodo_agente(agente, periodo):
     `dias_licencia_ordinaria_correspondientes` y se guarda; llamadas siguientes
     siempre devuelven el valor ya guardado, sin recalcular -- para que una
     corrección posterior de `agente.fecha_ingreso` no altere retroactivamente
-    balances de períodos ya otorgados."""
+    balances de períodos ya otorgados.
+
+    Sin `agente.fecha_ingreso` no se congela nada (devuelve el snapshot existente o
+    None): el cálculo daría 0 días y quedaría fijo aunque después se cargue la fecha."""
+    if not agente.fecha_ingreso:
+        existente = PeriodoLicenciaAgente.objects.filter(
+            periodolicenciaagente_agente=agente, periodolicenciaagente_periodo=periodo,
+        ).first()
+        return existente, False
     return PeriodoLicenciaAgente.objects.get_or_create(
         periodolicenciaagente_agente=agente,
         periodolicenciaagente_periodo=periodo,
@@ -94,6 +132,24 @@ def get_or_create_periodo_agente(agente, periodo):
             ),
         },
     )[0]
+
+
+def vencimiento_saldo_corte(licencia):
+    """Vencimiento por defecto del saldo pendiente de un corte de `licencia`: el
+    día anterior al inicio del período siguiente de la misma categoría (Anual N ->
+    día anterior a la apertura del período N+1, ej. 14/12/N+1; Invierno N -> día
+    anterior al Turno 1 de Invierno N+1). None si no se puede determinar (licencia
+    sin período, o período de Invierno siguiente todavía no cargado)."""
+    periodo = licencia.licenciapermiso_periodo
+    if periodo is None:
+        return None
+    siguiente = periodo.periodolicencia_anio + 1
+    if periodo.periodolicencia_categoria == "LOR_ANUAL":
+        return apertura_periodo_anual(siguiente) - timedelta(days=1)
+    invierno = get_periodo("LOR_INVIERNO", siguiente)
+    if invierno and invierno.periodolicencia_turno1_desde:
+        return invierno.periodolicencia_turno1_desde - timedelta(days=1)
+    return None
 
 
 def resolver_periodo_para_licencia(tipo, fecha_desde):
@@ -106,7 +162,7 @@ def resolver_periodo_para_licencia(tipo, fecha_desde):
     no debe inventar en silencio."""
     if tipo.tipolicenciapermiso_categoria != "LOR":
         return None
-    resultado = periodo_objetivo(tipo.tipolicenciapermiso_nombre, fecha_desde.year)
+    resultado = periodo_para_fecha(tipo.tipolicenciapermiso_nombre, fecha_desde)
     if resultado is None:
         return None
     categoria, anio = resultado
@@ -121,15 +177,24 @@ def resolver_periodo_para_licencia(tipo, fecha_desde):
 
 
 def antiguedad_meses(agente, hasta):
-    """Antigüedad del agente (en meses completos) a la fecha `hasta`, tomando
-    `agente.fecha_ingreso` como inicio. Devuelve 0 si no hay fecha de ingreso cargada."""
+    """Antigüedad del agente (en meses completos) a la fecha `hasta`: los meses
+    completos desde `agente.fecha_ingreso` más los aportes reconocidos por sus
+    instrumentos legales (Ley/Resolución y ANSES; 30 días = 1 mes, como en
+    `Agente.antiguedad`). El tramo propio se cuenta en meses calendario completos, sin
+    redondear sus días sueltos: si no, 5 meses y 30 días superarían los 6 meses del
+    Art. 8. Devuelve 0 si no hay fecha de ingreso cargada."""
     ingreso = agente.fecha_ingreso
     if not ingreso:
         return 0
     meses = (hasta.year - ingreso.year) * 12 + (hasta.month - ingreso.month)
     if hasta.day < ingreso.day:
         meses -= 1
-    return max(meses, 0)
+    meses = max(meses, 0)
+    aportes_meses = aportes_dias = 0
+    for fila in agente.instrumentos_legales.all():
+        aportes_meses += fila.anios * 12 + fila.meses
+        aportes_dias += fila.dias
+    return meses + aportes_meses + aportes_dias // 30
 
 
 def dias_licencia_ordinaria_correspondientes(agente, anio):
@@ -282,3 +347,40 @@ def resumen_agente(agente, anio):
     """Balance de todos los tipos activos para el agente, en el año dado."""
     tipos = TipoLicenciaPermiso.objects.filter(tipolicenciapermiso_activo=True)
     return [balance_tipo(agente, tipo, anio) for tipo in tipos]
+
+
+def periodo_anual_vigente(hoy=None):
+    """Año del período de Licencia Anual Ordinaria que se está gozando a la fecha `hoy`:
+    el último PeriodoLicencia LOR_ANUAL ya abierto (apertura <= hoy). Si no hay ninguno
+    cargado, aplica la regla de la ley (el período <año> abre el 15/12/<año>)."""
+    hoy = hoy or date.today()
+    periodo = PeriodoLicencia.objects.filter(
+        periodolicencia_categoria="LOR_ANUAL", periodolicencia_apertura__lte=hoy,
+    ).order_by("-periodolicencia_anio").first()
+    if periodo:
+        return periodo.periodolicencia_anio
+    return hoy.year if hoy >= date(hoy.year, 12, 15) else hoy.year - 1
+
+
+def disponibles_agente(agente, anio, tipo_anual=None, tipo_invierno=None):
+    """Días de licencia disponibles del agente para el reporte por oficina:
+    {"anual", "invierno"} (balances de balance_tipo del período `anio`, o None si el tipo
+    no existe) y "saldo_cortes" (días restantes de cortes aún no vencidos)."""
+    hoy = date.today()
+    saldo_cortes = sum(
+        corte.dias_restantes for corte in saldos_pendientes_agente(agente)
+        if corte.cortelicencia_fecha_vencimiento >= hoy
+    )
+    return {
+        "anual": balance_tipo(agente, tipo_anual, anio) if tipo_anual else None,
+        "invierno": balance_tipo(agente, tipo_invierno, anio) if tipo_invierno else None,
+        "saldo_cortes": saldo_cortes,
+    }
+
+
+def tipo_anual_invierno():
+    """(tipo Anual Ordinaria, tipo Anual de Invierno); cualquiera puede ser None."""
+    invierno = TipoLicenciaPermiso.objects.filter(
+        tipolicenciapermiso_categoria="LOR", tipolicenciapermiso_nombre=LICENCIA_ANUAL_INVIERNO_NOMBRE,
+    ).first()
+    return _tipo_anual_ordinaria(), invierno

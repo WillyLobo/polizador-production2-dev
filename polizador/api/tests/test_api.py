@@ -300,6 +300,60 @@ class ObraDatatableAPITest(LoadDataMixin, TestCase):
         assert resp.status_code == 200
         assert "html" in resp.json()
 
+    def _cargar_plan(self, obra, rubros, etapas):
+        from datetime import date
+        from decimal import Decimal
+        from carga.models import (
+            Contrato, ContratoMonto, PlanDeTrabajos, PlanDeTrabajosRubro, PlanDeTrabajosItem,
+            PlanDeTrabajosEtapa, PlanDeTrabajosEtapaItem, Uvi,
+        )
+
+        Uvi.objects.get_or_create(uvi_fecha=date(2026, 1, 1), defaults={"uvi_valor": Decimal("100")})
+        contrato = Contrato.objects.create(contrato_obra=obra, contrato_fecha=date(2026, 1, 1))
+        monto = ContratoMonto.objects.create(
+            contratomonto_contrato=contrato, contratomonto_rubro=self.rubro,
+            contratomonto_financiamiento=self.finan, contratomonto_pesos=Decimal("0"),
+            contratomonto_uvi=Decimal("50"), contratomonto_uvi_fecha=date(2026, 1, 1),
+        )
+        plan = PlanDeTrabajos.objects.create(trabajos_obra=obra, trabajos_fecha=date(2026, 1, 1))
+        for r in range(rubros):
+            # Alterna las dos ramas de problema_monto_vinculado; todos convierten UVI->pesos.
+            rubro = PlanDeTrabajosRubro.objects.create(
+                rubro_plan=plan, rubro_nombre=f"Rubro {r}", rubro_presupuesto=Decimal("1000"),
+                rubro_contratomonto=monto,
+                rubro_certificado_rubro=self.rubro if r % 2 == 0 else None,
+            )
+            items = [
+                PlanDeTrabajosItem.objects.create(
+                    planitem_rubro=rubro, planitem_nombre=f"Item {i}", planitem_incidencia_pct=Decimal("50")
+                )
+                for i in range(2)
+            ]
+            for _ in range(etapas):
+                etapa = PlanDeTrabajosEtapa.objects.create(etapa_rubro=rubro)
+                for item in items:
+                    PlanDeTrabajosEtapaItem.objects.create(
+                        etapaitem_etapa=etapa, etapaitem_planitem=item, etapaitem_pct_proyectado_mes=Decimal("5")
+                    )
+
+    def _queries_detalle(self, obra):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.get(f"/v1/api/datatables/obras/{obra.id}/detalle/")
+        assert resp.status_code == 200
+        return len(ctx.captured_queries)
+
+    def test_detalle_queries_no_crecen_con_rubros_ni_etapas(self):
+        """Sentry PYTHON-DJANGO-4T: la ficha disparaba una query de etapas por rubro, otra
+        de items por etapa, la cotización UVI por etapa y un .exists() de montos por rubro."""
+        self._grant_view_perm()
+        self._cargar_plan(self.obra_a, rubros=1, etapas=2)
+        self._cargar_plan(self.obra_b, rubros=4, etapas=6)
+        self._queries_detalle(self.obra_a)  # calienta caches de sesión/permisos
+        assert self._queries_detalle(self.obra_a) == self._queries_detalle(self.obra_b)
+
 
 class SolicitudDatatableAPITest(TestCase):
     """/v1/api/datatables/solicitudes/ and its row-detail/filtro-vehiculos endpoints
@@ -1059,7 +1113,7 @@ class LicenciaPermisoBalanceAPITest(TestCase):
 
         licencia = LicenciaPermiso(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,
-            licenciapermiso_fecha_desde=date(2026, 1, 5), licenciapermiso_fecha_hasta=date(2026, 1, 14),
+            licenciapermiso_fecha_desde=date(2026, 12, 16), licenciapermiso_fecha_hasta=date(2026, 12, 25),
             licenciapermiso_cantidad=10,
         )
         licencia.full_clean()

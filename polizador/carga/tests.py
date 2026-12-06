@@ -109,6 +109,28 @@ class PlanDeTrabajosEtapaTestCase(TestCase):
         rubro = self._crear_rubro(rubro_contratomonto=contratomonto)
         self.assertEqual(rubro.monto_base_pesos(), Decimal("5000"))
 
+    def _rubro_de_la_ficha(self, rubro):
+        from carga.models import obras_con_ficha_prefetch
+        obra = obras_con_ficha_prefetch(Obra.objects.filter(pk=self.obra.pk)).get()
+        return next(r for r in obra.plan_vigente().rubros.all() if r.pk == rubro.pk)
+
+    def test_monto_base_pesos_anotado_coincide_con_pesos_equivalentes(self):
+        Uvi.objects.create(uvi_fecha=date(2026, 1, 1), uvi_valor=Decimal("100"))
+        Uvi.objects.create(uvi_fecha=date(2026, 3, 1), uvi_valor=Decimal("120"))
+        contratomonto = self._crear_contratomonto(uvi=Decimal("50"), uvi_fecha=date(2026, 2, 15))
+        rubro = self._crear_rubro(rubro_contratomonto=contratomonto)
+        anotado = self._rubro_de_la_ficha(rubro)
+        self.assertEqual(anotado.monto_base_pesos(), rubro.monto_base_pesos())
+        self.assertEqual(anotado.monto_base_pesos(), Decimal("5000"))
+
+    def test_monto_base_pesos_anotado_sin_cotizacion_cae_a_pesos(self):
+        contratomonto = self._crear_contratomonto(
+            pesos=Decimal("700"), uvi=Decimal("50"), uvi_fecha=date(2026, 2, 15)
+        )
+        rubro = self._crear_rubro(rubro_contratomonto=contratomonto)
+        self.assertEqual(self._rubro_de_la_ficha(rubro).monto_base_pesos(), Decimal("700"))
+        self.assertEqual(rubro.monto_base_pesos(), Decimal("700"))
+
     def test_etapa_numero_y_fecha_se_asignan_secuencialmente(self):
         rubro = self._crear_rubro()
         item = PlanDeTrabajosItem.objects.create(

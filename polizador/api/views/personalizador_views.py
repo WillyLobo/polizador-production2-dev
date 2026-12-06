@@ -28,7 +28,7 @@ from personalizador.models import (
 )
 from personalizador.licencias import (
     balance_tipo, resumen_agente, saldos_pendientes_agente,
-    LICENCIA_IMPORTADA_MOTIVO_PREFIJO,
+    LICENCIAS_IMPORTADAS_PREFIJOS,
 )
 
 User = get_user_model()
@@ -365,9 +365,7 @@ register_simple_datatable(
     row_builder=_instrumentoagente_datatable_row,
     default_order="instrumentoagente_tipo",
     queryset=InstrumentoAgente.objects.annotate(
-        cantidad_agentes=Count("agentes_aportes_ley", distinct=True)
-        + Count("agentes_aportes_anses", distinct=True)
-        + Count("agentes_transferencia_definitiva", distinct=True),
+        cantidad_agentes=Count("agentes_instrumentos__agente", distinct=True),
     ),
 )
 
@@ -814,7 +812,7 @@ register_simple_datatable(
     queryset=Agente.objects.select_related(
         "denominacion_cargo", "oficina__cargo_directorio", "oficina__cargo_gerencia",
         "oficina__cargo_direccion", "oficina__cargo_departamento",
-    ).annotate(
+    ).prefetch_related("instrumentos_legales").annotate(
         edad_calculada=_EdadCalculada(F("fecha_nacimiento")),
         instrumentos_sin_vincular_calc=Case(
             When(Agente.q_instrumentos_sin_vincular(), then=Value(True)),
@@ -919,7 +917,10 @@ register_simple_datatable(
     default_order="-licenciapermiso_fecha_desde",
     queryset=LicenciaPermiso.objects.select_related("licenciapermiso_agente", "licenciapermiso_tipo").annotate(
         licenciapermiso_importada=Case(
-            When(licenciapermiso_motivo__startswith=LICENCIA_IMPORTADA_MOTIVO_PREFIJO, then=Value(True)),
+            When(
+                Q.create([("licenciapermiso_motivo__startswith", p) for p in LICENCIAS_IMPORTADAS_PREFIJOS], connector=Q.OR),
+                then=Value(True),
+            ),
             default=Value(False), output_field=BooleanField(),
         ),
     ),

@@ -10,7 +10,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from personalizador.management.commands.importar_informe_ipduv import _blank, _normalize_text
-from personalizador.licencias import LICENCIA_IMPORTADA_MOTIVO_PREFIJO as TAG, get_periodo, periodo_objetivo
+from personalizador.licencias import (
+    LICENCIA_IMPORTADA_MOTIVO_PREFIJO as TAG, apertura_periodo_anual, get_periodo, periodo_objetivo,
+)
 from personalizador.models import Agente, LicenciaPermiso, PeriodoLicencia, TipoLicenciaPermiso
 
 logger = logging.getLogger(__name__)
@@ -183,7 +185,7 @@ class Command(BaseCommand):
         "Cada fila trae un TOTAL ANUAL usado por agente y tipo, sin fecha "
         "puntual, asi que por cada celda con datos se crea/actualiza UN "
         "LicenciaPermiso sintetico con fecha_desde=1/1 del año que "
-        "corresponde (año de la hoja, o año+1 solo para 'Anual de Invierno'; "
+        "corresponde (para 'Anual', la apertura del periodo de ese año, 15/12) (año de la hoja, o año+1 solo para 'Anual de Invierno'; "
         "el adelanto Art. 10 NO se corre -- su año de devengamiento es el "
         "propio de la hoja, aunque la planilla rotule esa columna con año+1 "
         "por ser el año en que mayormente se goza -- ver "
@@ -391,9 +393,14 @@ class Command(BaseCommand):
                     continue
 
                 anio = cfg["anio"] + (1 if kind == "invierno" else 0)
+                # Una Anual se resuelve al periodo ya abierto a su fecha_desde (ver
+                # personalizador.licencias.periodo_para_fecha): el total de la Anual
+                # <anio> se fecha en la apertura de ese periodo, no el 1/1 (que caeria
+                # en el periodo <anio - 1>).
+                fecha = apertura_periodo_anual(anio) if kind == "anual" else date(anio, 1, 1)
                 item = {
                     "agente": agente, "agente_desc": nombre_raw, "tipo": tipo,
-                    "fecha": date(anio, 1, 1), "cantidad": _cantidad(kind, valor),
+                    "fecha": fecha, "cantidad": _cantidad(kind, valor),
                     "hoja": cfg["sheet"], "anio_hoja": cfg["anio"], "fila": fila_excel, "col": col,
                 }
                 (pend_art10 if kind == "art10" else pend_normales).append(item)

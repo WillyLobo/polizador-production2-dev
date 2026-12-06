@@ -6,7 +6,7 @@ from django.db import transaction
 
 from personalizador.licencias import (
     LICENCIA_ANUAL_ADELANTADA_NOMBRE, LICENCIA_ANUAL_INVIERNO_NOMBRE, LICENCIA_ANUAL_ORDINARIA_NOMBRE,
-    get_or_create_periodo_agente, get_periodo, periodo_objetivo,
+    get_or_create_periodo_agente, get_periodo, periodo_para_fecha,
 )
 from personalizador.models import LicenciaPermiso, PeriodoLicencia, TipoLicenciaPermiso
 
@@ -16,7 +16,7 @@ class Command(BaseCommand):
         "Backfillea licenciapermiso_periodo en LicenciaPermiso existentes de los 3 "
         "tipos año-vencido (Anual, Anual Proporcional, Anual de Invierno) que todavia "
         "no lo tengan, resolviendo el PeriodoLicencia via personalizador.licencias."
-        "periodo_objetivo. Para categoria LOR_ANUAL, si el PeriodoLicencia no existe "
+        "periodo_para_fecha. Para categoria LOR_ANUAL, si el PeriodoLicencia no existe "
         "se autocrea con la formula legal (apertura 15/12, limite 31/03 del año "
         "siguiente); para LOR_INVIERNO (turnos por decreto, sin formula fija) NO se "
         "autocrea -- las licencias de años sin ese periodo se saltean y quedan "
@@ -54,9 +54,9 @@ class Command(BaseCommand):
             ).select_related("licenciapermiso_agente", "licenciapermiso_tipo")
 
             for licencia in queryset:
-                resultado = periodo_objetivo(
+                resultado = periodo_para_fecha(
                     licencia.licenciapermiso_tipo.tipolicenciapermiso_nombre,
-                    licencia.licenciapermiso_fecha_desde.year,
+                    licencia.licenciapermiso_fecha_desde,
                 )
                 if resultado is None:
                     continue

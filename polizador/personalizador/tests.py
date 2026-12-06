@@ -56,6 +56,19 @@ class DiasLicenciaOrdinariaTest(TestCase):
         agente = self._agente(date(2000, 1, 1))
         self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 49)
 
+    def test_aportes_reconocidos_suman_al_cupo(self):
+        # Ingreso 2019 (5 años al 31/12/2024 -> 23 días) + 5 años y 12 meses de aportes
+        # (30 días = 1 mes) -> 11 años -> 42 días.
+        agente = self._agente(date(2019, 12, 31))
+        agente.instrumentos_legales.create(concepto="aportes_anses", anios=5, meses=11, dias=30)
+        self.assertEqual(antiguedad_meses(agente, date(2024, 12, 31)), 11 * 12)
+        self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 42)
+
+    def test_aportes_no_cuentan_sin_fecha_ingreso(self):
+        agente = self._agente(None)
+        agente.instrumentos_legales.create(concepto="aportes_anses", anios=20)
+        self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 0)
+
     def test_sin_fecha_ingreso(self):
         agente = self._agente(None)
         self.assertEqual(dias_licencia_ordinaria_correspondientes(agente, 2024), 0)
@@ -96,14 +109,14 @@ class BalanceTipoTest(TestCase):
         return licencia
 
     def test_licencia_anual_usa_antiguedad(self):
-        self._licencia(self.tipo_anual, 10)
+        self._licencia(self.tipo_anual, 10, fecha_desde=date(2024, 12, 20))
         balance = balance_tipo(self.agente, self.tipo_anual, 2024)
         self.assertEqual(balance["correspondientes"], 49)
         self.assertEqual(balance["usados"], 10)
         self.assertEqual(balance["disponibles"], 39)
 
     def test_registro_anulado_no_descuenta(self):
-        self._licencia(self.tipo_anual, 10, anulada=True)
+        self._licencia(self.tipo_anual, 10, anulada=True, fecha_desde=date(2024, 12, 20))
         balance = balance_tipo(self.agente, self.tipo_anual, 2024)
         self.assertEqual(balance["usados"], 0)
         self.assertEqual(balance["disponibles"], 49)
@@ -143,12 +156,12 @@ class CorteLicenciaTest(TestCase):
         )
         self.licencia = LicenciaPermiso(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,
-            licenciapermiso_fecha_desde=date(2024, 1, 5), licenciapermiso_cantidad=21,
+            licenciapermiso_fecha_desde=date(2024, 12, 20), licenciapermiso_cantidad=21,
         )
         self.licencia.full_clean()
         self.licencia.save()
 
-    def _corte(self, dias_gozados=10, dias_pendientes=11, fecha_reintegro=date(2024, 1, 15)):
+    def _corte(self, dias_gozados=10, dias_pendientes=11, fecha_reintegro=date(2024, 12, 30)):
         return CorteLicencia.objects.create(
             cortelicencia_licencia=self.licencia,
             cortelicencia_fecha_reintegro=fecha_reintegro,
@@ -165,7 +178,7 @@ class CorteLicenciaTest(TestCase):
         corte = self._corte()
         LicenciaPermiso.objects.create(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,
-            licenciapermiso_fecha_desde=date(2024, 6, 1), licenciapermiso_cantidad=3,
+            licenciapermiso_fecha_desde=date(2025, 2, 1), licenciapermiso_cantidad=3,
             licenciapermiso_saldo_de_corte=corte,
         )
         self.assertEqual(corte.dias_restantes, 8)
@@ -174,7 +187,7 @@ class CorteLicenciaTest(TestCase):
         corte = self._corte()
         LicenciaPermiso.objects.create(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,
-            licenciapermiso_fecha_desde=date(2024, 6, 1), licenciapermiso_cantidad=3,
+            licenciapermiso_fecha_desde=date(2025, 2, 1), licenciapermiso_cantidad=3,
             licenciapermiso_saldo_de_corte=corte,
         )
         self.assertEqual(dias_usados(self.agente, self.tipo_anual, 2024), 10)
@@ -195,7 +208,7 @@ class CorteLicenciaTest(TestCase):
         corte = self._corte()
         fraccion = LicenciaPermiso(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,
-            licenciapermiso_fecha_desde=date(2024, 6, 1), licenciapermiso_cantidad=12,
+            licenciapermiso_fecha_desde=date(2025, 2, 1), licenciapermiso_cantidad=12,
             licenciapermiso_saldo_de_corte=corte,
         )
         with self.assertRaises(ValidationError):
@@ -210,6 +223,23 @@ class CorteLicenciaTest(TestCase):
         )
         with self.assertRaises(ValidationError):
             fraccion.full_clean()
+
+    def test_vencimiento_sugerido_es_el_dia_anterior_al_periodo_siguiente(self):
+        from personalizador.licencias import vencimiento_saldo_corte
+        # Licencia del periodo 2024: vence el día anterior a la apertura del 2025.
+        self.assertEqual(vencimiento_saldo_corte(self.licencia), date(2025, 12, 14))
+
+        periodo_2025 = PeriodoLicencia.objects.get(periodolicencia_categoria="LOR_ANUAL", periodolicencia_anio=2025)
+        periodo_2025.periodolicencia_apertura = date(2025, 12, 18)
+        periodo_2025.save()
+        self.assertEqual(vencimiento_saldo_corte(self.licencia), date(2025, 12, 17))
+
+    def test_form_de_corte_sugiere_el_vencimiento(self):
+        usuario = UserModel.objects.create_superuser("rrhh", "rrhh@example.com", "x")
+        self.client.force_login(usuario)
+        respuesta = self.client.get(reverse("personalizador:crear-cortelicencia", args=[self.licencia.pk]))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.context["form"].initial["cortelicencia_fecha_vencimiento"], date(2025, 12, 14))
 
     def test_corte_no_permitido_sobre_licencia_no_anual(self):
         tipo_otro = TipoLicenciaPermiso.objects.create(
@@ -294,7 +324,7 @@ class LicenciaAnualAdelantadaTest(TestCase):
             licencia.full_clean()
 
     def test_adelanto_descuenta_cupo_ya_comprometido_por_licencia_anual_normal(self):
-        self._guardar(self.tipo_anual, date(2025, 1, 10), 40)
+        self._guardar(self.tipo_anual, date(2026, 1, 10), 40)
         balance = balance_tipo(self.agente, self.tipo_adelantada, 2025)
         self.assertEqual(balance["correspondientes"], 9)
 
@@ -308,7 +338,7 @@ class LicenciaAnualAdelantadaTest(TestCase):
     def test_periodo_compartido_entre_anual_y_art10(self):
         """Art. 7 y Art. 10 comparten el mismo PeriodoLicencia LOR_ANUAL de un año
         dado: Art. 10 no tiene cupo propio, adelanta días del mismo pozo de Art. 7."""
-        anual = self._guardar(self.tipo_anual, date(2025, 1, 10), 20)
+        anual = self._guardar(self.tipo_anual, date(2026, 1, 10), 20)
         adelanto = self._guardar(self.tipo_adelantada, date(2025, 8, 18), 10)
 
         self.assertEqual(anual.licenciapermiso_periodo, self.periodo_2025)
@@ -319,13 +349,30 @@ class LicenciaAnualAdelantadaTest(TestCase):
         """El cupo por antigüedad se congela (PeriodoLicenciaAgente) la primera vez
         que se usa un período: una corrección posterior de fecha_ingreso no debe
         alterar retroactivamente el balance ya otorgado."""
-        self._guardar(self.tipo_anual, date(2024, 3, 1), 10)
+        self._guardar(self.tipo_anual, date(2025, 3, 1), 10)
         self.assertEqual(balance_tipo(self.agente, self.tipo_anual, 2024)["correspondientes"], 49)
 
         self.agente.fecha_ingreso = date(2023, 1, 1)  # antigüedad << 5 años -> otro tramo (23 días)
         self.agente.save()
 
         self.assertEqual(balance_tipo(self.agente, self.tipo_anual, 2024)["correspondientes"], 49)
+
+    def test_adelanto_sin_fecha_ingreso_explica_el_motivo_y_no_congela_cupo(self):
+        self.agente.fecha_ingreso = None
+        self.agente.save()
+        licencia = LicenciaPermiso(
+            licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_adelantada,
+            licenciapermiso_fecha_desde=date(2025, 8, 18), licenciapermiso_cantidad=5,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            licencia.full_clean()
+        self.assertIn("fecha de ingreso", str(ctx.exception))
+        self.assertFalse(PeriodoLicenciaAgente.objects.filter(periodolicenciaagente_agente=self.agente).exists())
+
+        self.agente.fecha_ingreso = date(2000, 1, 1)
+        self.agente.save()
+        self._guardar(self.tipo_adelantada, date(2025, 8, 18), 5)
+        self.assertEqual(balance_tipo(self.agente, self.tipo_adelantada, 2025)["disponibles"], 44)
 
     def test_clean_falla_si_no_existe_periodo(self):
         licencia = LicenciaPermiso(
@@ -334,6 +381,32 @@ class LicenciaAnualAdelantadaTest(TestCase):
         )
         with self.assertRaises(ValidationError):
             licencia.full_clean()
+
+    def test_anual_va_al_periodo_ya_abierto_a_su_fecha(self):
+        """Año vencido: la Anual 2025 abre el 15/12/2025 y se goza mayormente en 2026,
+        sin dejar de ser del período 2025."""
+        antes_de_abrir_2025 = self._guardar(self.tipo_anual, date(2025, 3, 10), 5)
+        apertura_2025 = self._guardar(self.tipo_anual, date(2025, 12, 15), 5)
+        gozada_en_2026 = self._guardar(self.tipo_anual, date(2026, 3, 10), 5)
+
+        self.assertEqual(antes_de_abrir_2025.licenciapermiso_periodo, self.periodo_2024)
+        self.assertEqual(apertura_2025.licenciapermiso_periodo, self.periodo_2025)
+        self.assertEqual(gozada_en_2026.licenciapermiso_periodo, self.periodo_2025)
+        self.assertEqual(dias_usados(self.agente, self.tipo_anual, 2025), 10)
+
+    def test_anual_respeta_la_apertura_cargada_en_el_periodo(self):
+        periodo_2023 = PeriodoLicencia.objects.create(
+            periodolicencia_categoria="LOR_ANUAL", periodolicencia_anio=2023,
+            periodolicencia_apertura=date(2023, 12, 15), periodolicencia_fecha_limite_solicitud=date(2024, 3, 31),
+        )
+        self.periodo_2024.periodolicencia_apertura = date(2024, 12, 20)
+        self.periodo_2024.save()
+        self.assertEqual(self._guardar(self.tipo_anual, date(2024, 12, 18), 5).licenciapermiso_periodo, periodo_2023)
+        self.assertEqual(self._guardar(self.tipo_anual, date(2024, 12, 20), 5).licenciapermiso_periodo, self.periodo_2024)
+
+    def test_adelanto_va_al_periodo_de_su_propio_anio(self):
+        adelanto = self._guardar(self.tipo_adelantada, date(2025, 3, 10), 5)
+        self.assertEqual(adelanto.licenciapermiso_periodo, self.periodo_2025)
 
 
 class AdelantoBloqueadoPorSaldoPendienteTest(TestCase):
@@ -379,7 +452,7 @@ class AdelantoBloqueadoPorSaldoPendienteTest(TestCase):
         return licencia
 
     def test_art10_bloqueado_por_saldo_de_corte_pendiente_de_periodo_anterior(self):
-        self._licencia_con_corte(date(2023, 1, 10), 42, dias_gozados=10, dias_pendientes=32)
+        self._licencia_con_corte(date(2024, 1, 10), 42, dias_gozados=10, dias_pendientes=32)  # periodo 2023
 
         adelanto = LicenciaPermiso(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_adelantada,
@@ -391,7 +464,7 @@ class AdelantoBloqueadoPorSaldoPendienteTest(TestCase):
     def test_art10_permitido_si_corte_pendiente_es_del_mismo_periodo_destino(self):
         """Un saldo pendiente del propio período que se está adelantando (P, no
         anterior a P) no bloquea el adelanto."""
-        self._licencia_con_corte(date(2024, 1, 10), 42, dias_gozados=10, dias_pendientes=32)
+        self._licencia_con_corte(date(2024, 12, 20), 42, dias_gozados=10, dias_pendientes=32)  # periodo 2024
 
         adelanto = LicenciaPermiso(
             licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_adelantada,
@@ -545,33 +618,83 @@ class InstrumentosAgenteTest(TestCase):
         )
         self.assertEqual(buscar(None, "38/2021").motivo, AMBIGUO)
 
-    def test_clean_rechaza_dos_instrumentos_del_mismo_concepto(self):
-        agente = self._agente(
-            instrumento_bonificacion_resolucion=self.res_presidencia,
-            instrumento_bonificacion_decreto=self.decreto,
-        )
+    def test_clean_rechaza_dos_instrumentos_en_una_fila_y_tipo_no_admitido(self):
+        from personalizador.models import AgenteInstrumento
+        agente = self._agente()
+        fila = AgenteInstrumento(agente=agente, concepto="bonificacion", resolucion=self.res_presidencia, decreto=self.decreto)
         with self.assertRaises(ValidationError):
-            agente.clean()
+            fila.clean()
+        fila = AgenteInstrumento(agente=agente, concepto="pase_planta", resolucion=self.res_presidencia)
+        with self.assertRaises(ValidationError):
+            fila.clean()
+        # Aportes: sin instrumento vale si reconoce tiempo; los demas conceptos necesitan instrumento.
+        AgenteInstrumento(agente=agente, concepto="aportes_anses", anios=2).clean()
+        with self.assertRaises(ValidationError):
+            AgenteInstrumento(agente=agente, concepto="bonificacion").clean()
 
-    def test_form_descarta_la_fk_del_tipo_no_elegido_y_limpia_heredado(self):
+    def _data_form(self, **extra):
         from core.validators import get_cuil
-        from personalizador.forms.agenteforms import AgenteForm
-        agente = self._agente(instrumento_bonificacion="1458/2012", instrumento_bonificacion_tipo="DEC")
+        from personalizador.instrumentos import CONCEPTOS
         data = {
             "agente_nombres": "Juan", "agente_apellidos": "Perez", "sexo": self.genero.pk,
             "dni": 30111222, "cuil": get_cuil("30111222", "M"), "activdad_central": "1",
-            "tipo_instrumento_bonificacion": "DEC",
-            "instrumento_bonificacion_resolucion": self.res_presidencia.pk,
-            "instrumento_bonificacion_decreto": self.decreto.pk,
         }
+        for concepto in CONCEPTOS:
+            prefijo = f"instrumentos_{concepto.clave}"
+            data.update({f"{prefijo}-TOTAL_FORMS": "0", f"{prefijo}-INITIAL_FORMS": "0"})
+        data.update(extra)
+        return data
+
+    def test_form_varios_instrumentos_por_concepto_y_limpia_heredado(self):
+        from personalizador.forms.agenteforms import AgenteForm
+        agente = self._agente(instrumento_bonificacion="1458/2012", instrumento_bonificacion_tipo="DEC")
+        p = "instrumentos_bonificacion"
+        data = self._data_form(**{
+            f"{p}-TOTAL_FORMS": "2",
+            # Fila 0: tipo Decreto; la resolucion que quedo en el select oculto se descarta.
+            f"{p}-0-tipo": "DEC", f"{p}-0-decreto": self.decreto.pk, f"{p}-0-resolucion": self.res_presidencia.pk,
+            f"{p}-1-tipo": "RES", f"{p}-1-resolucion": self.res_directorio.pk,
+        })
         form = AgenteForm(data, instance=agente)
-        self.assertTrue(form.is_valid(), form.errors)
+        self.assertTrue(form.is_valid(), [form.errors, *(fs.errors for fs in form.formsets.values())])
         form.save()
         agente.refresh_from_db()
-        self.assertEqual(agente.instrumento_bonificacion_decreto, self.decreto)
-        self.assertIsNone(agente.instrumento_bonificacion_resolucion)
+        filas = list(agente.instrumentos_legales.filter(concepto="bonificacion").order_by("id"))
+        self.assertEqual([(f.decreto, f.resolucion) for f in filas], [(self.decreto, None), (None, self.res_directorio)])
         self.assertIsNone(agente.instrumento_bonificacion)
         self.assertIsNone(agente.instrumento_bonificacion_tipo)
+
+        # Quitar una fila y repetir un instrumento.
+        data = self._data_form(**{
+            f"{p}-TOTAL_FORMS": "2", f"{p}-INITIAL_FORMS": "2",
+            f"{p}-0-id": filas[0].pk, f"{p}-0-tipo": "DEC", f"{p}-0-decreto": self.decreto.pk, f"{p}-0-DELETE": "on",
+            f"{p}-1-id": filas[1].pk, f"{p}-1-tipo": "RES", f"{p}-1-resolucion": self.res_directorio.pk,
+        })
+        form = AgenteForm(data, instance=agente)
+        self.assertTrue(form.is_valid())
+        form.save()
+        self.assertEqual(list(agente.instrumentos_legales.values_list("resolucion", flat=True)), [self.res_directorio.pk])
+
+        data = self._data_form(**{
+            f"{p}-TOTAL_FORMS": "2", f"{p}-INITIAL_FORMS": "1",
+            f"{p}-0-id": filas[1].pk, f"{p}-0-tipo": "RES", f"{p}-0-resolucion": self.res_directorio.pk,
+            f"{p}-1-tipo": "RES", f"{p}-1-resolucion": self.res_directorio.pk,
+        })
+        form = AgenteForm(data, instance=agente)
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.formsets["bonificacion"].non_form_errors())
+
+    def test_antiguedad_suma_todos_los_aportes(self):
+        from datetime import date
+        from unittest import mock
+        from personalizador.models import InstrumentoAgente
+        agente = self._agente(fecha_ingreso=date(2020, 1, 1))
+        externo = InstrumentoAgente.objects.create(instrumentoagente_tipo="DIS", instrumentoagente_numero="1/20")
+        agente.instrumentos_legales.create(concepto="aportes_ley", resolucion=self.res_presidencia, anios=1, meses=6, dias=20)
+        agente.instrumentos_legales.create(concepto="aportes_ley", externo=externo, anios=0, meses=6, dias=15)
+        agente.instrumentos_legales.create(concepto="aportes_anses", anios=2)
+        with mock.patch("personalizador.models.timezone.localdate", return_value=date(2026, 1, 1)):
+            self.assertEqual(Agente.objects.get(pk=agente.pk).antiguedad, {"anios": 10, "meses": 1, "dias": 5})
 
     def test_comando_vincular(self):
         from io import StringIO
@@ -582,16 +705,22 @@ class InstrumentosAgenteTest(TestCase):
             instrumento_bonificacion="9999/2020", instrumento_bonificacion_tipo="RES",
         )
 
+        # Un instrumento ya cargado del mismo concepto no impide agregar el heredado.
+        agente.instrumentos_legales.create(concepto="contrato_servicio", resolucion=self.res_presidencia)
+
         call_command("vincular_instrumentos_agente", "--dry-run", stdout=StringIO())
         agente.refresh_from_db()
-        self.assertIsNone(agente.instrumento_pase_planta_decreto)
+        self.assertFalse(agente.instrumentos_legales.filter(concepto="pase_planta").exists())
         self.assertEqual(agente.n_decreto, "1458/2012")
 
         call_command("vincular_instrumentos_agente", stdout=StringIO())
         agente.refresh_from_db()
-        self.assertEqual(agente.instrumento_pase_planta_decreto, self.decreto)
+        self.assertEqual(agente.instrumentos_legales.get(concepto="pase_planta").decreto, self.decreto)
         self.assertIsNone(agente.n_decreto)
-        self.assertEqual(agente.instrumento_contrato_servicio_resolucion, self.res_directorio)
+        self.assertEqual(
+            set(agente.instrumentos_legales.filter(concepto="contrato_servicio").values_list("resolucion", flat=True)),
+            {self.res_presidencia.pk, self.res_directorio.pk},
+        )
         self.assertIsNone(agente.instrumento_contrato_de_servicio_tipo)
         # Sin coincidencia: queda como dato heredado.
         self.assertEqual(agente.instrumento_bonificacion, "9999/2020")
@@ -618,7 +747,8 @@ class InstrumentosAgenteTest(TestCase):
         import json
         usuario = UserModel.objects.create_superuser("admin", "admin@example.com", "x")
         self.client.force_login(usuario)
-        vinculado = self._agente(instrumento_pase_planta_decreto=self.decreto)
+        vinculado = self._agente()
+        vinculado.instrumentos_legales.create(concepto="pase_planta", decreto=self.decreto)
         heredado = Agente.objects.create(
             agente_nombres="Ana", agente_apellidos="Gomez", sexo=self.genero,
             dni=30111333, cuil="27301113334", instrumento_bonificacion="0074/05/2014", instrumento_bonificacion_tipo="RES",
@@ -626,7 +756,8 @@ class InstrumentosAgenteTest(TestCase):
 
         respuesta = self.client.get(reverse("personalizador:update-agente", args=[heredado.pk]))
         self.assertContains(respuesta, "Dato heredado sin vincular")
-        self.assertContains(respuesta, 'name="tipo_instrumento_bonificacion"')
+        self.assertContains(respuesta, 'name="instrumentos_bonificacion-TOTAL_FORMS"')
+        self.assertContains(respuesta, 'name="instrumentos_bonificacion-__prefix__-tipo"')
 
         respuesta = self.client.get(reverse("personalizador:ficha-agente", args=[vinculado.pk]))
         self.assertContains(respuesta, reverse("secretariador:update-decreto", args=[self.decreto.pk]))
@@ -702,3 +833,241 @@ class SituacionAgenteTest(TestCase):
         self.assertEqual(ids({}), {activo.pk, jubilado.pk, fallecido.pk, inactivo.pk})
         self.assertEqual(ids({"situacion_columna": "inactivo"}), {inactivo.pk})
         self.assertEqual(ids({"situacion_columna": "fallecido"}), {fallecido.pk})
+
+
+class ReporteLicenciasPorOficinaTest(TestCase):
+    """Reportes > Licencias por Oficina (personalizador/views/reportesviews.py)."""
+
+    def setUp(self):
+        from personalizador.models import Directorio, Gerencia, Oficina
+        genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        directorio = Directorio.objects.create(directorio_nombre="Directorio", directorio_cuof="1")
+        gerencia = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia Test")
+        self.oficina_directorio = Oficina.objects.create(cargo_directorio=directorio)
+        self.oficina_gerencia = Oficina.objects.create(cargo_directorio=directorio, cargo_gerencia=gerencia)
+        self.tipo_anual = TipoLicenciaPermiso.objects.create(
+            tipolicenciapermiso_categoria="LOR", tipolicenciapermiso_nombre="Anual",
+            tipolicenciapermiso_unidad="DC", tipolicenciapermiso_tope_periodo="VAR",
+        )
+        PeriodoLicencia.objects.create(
+            periodolicencia_categoria="LOR_ANUAL", periodolicencia_anio=2024,
+            periodolicencia_apertura=date(2024, 12, 15), periodolicencia_fecha_limite_solicitud=date(2025, 3, 31),
+        )
+        self.ana = Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos="Gomez", sexo=genero, dni=30222333, cuil="27302223334",
+            fecha_ingreso=date(2000, 1, 1), oficina=self.oficina_directorio,
+        )
+        self.juan = Agente.objects.create(
+            agente_nombres="Juan", agente_apellidos="Perez", sexo=genero, dni=30111222, cuil="20301112223",
+            fecha_ingreso=date(2000, 1, 1), oficina=self.oficina_gerencia,
+        )
+        Agente.objects.create(
+            agente_nombres="Inactivo", agente_apellidos="Baja", sexo=genero, dni=30333444, cuil="20303334445",
+            fecha_ingreso=date(2000, 1, 1), oficina=self.oficina_directorio, activo=False,
+        )
+        licencia = LicenciaPermiso(
+            licenciapermiso_agente=self.ana, licenciapermiso_tipo=self.tipo_anual,
+            licenciapermiso_fecha_desde=date(2024, 12, 20), licenciapermiso_cantidad=10,
+        )
+        licencia.full_clean()
+        licencia.save()
+        self.url = reverse("personalizador:reporte-licencias-por-oficina")
+
+    def _login(self, *codenames):
+        usuario = UserModel.objects.create_user("rrhh", "rrhh@example.com", "x")
+        for codename in codenames:
+            usuario.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        self.client.force_login(usuario)
+
+    def test_requiere_permiso_de_licencias(self):
+        self._login("view_agente")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_lista_agentes_activos_de_la_oficina_con_disponibles(self):
+        self._login("view_licenciapermiso")
+        respuesta = self.client.get(self.url, {"oficina": self.oficina_directorio.pk, "anio": 2024})
+        self.assertEqual(respuesta.status_code, 200)
+        filas = respuesta.context["filas"]
+        self.assertEqual([fila["agente"] for fila in filas], [self.ana])
+        self.assertEqual(filas[0]["anual"]["correspondientes"], 49)
+        self.assertEqual(filas[0]["anual"]["disponibles"], 39)
+        self.assertContains(respuesta, "Gomez, Ana")
+
+        # Con dependientes: la oficina de Directorio incluye la Gerencia que cuelga de el.
+        respuesta = self.client.get(self.url, {"oficina": self.oficina_directorio.pk, "anio": 2024, "incluir_dependientes": "on"})
+        self.assertEqual([fila["agente"] for fila in respuesta.context["filas"]], [self.ana, self.juan])
+        self.assertTrue(respuesta.context["varias_oficinas"])
+
+    def test_incluir_designados_temporalmente(self):
+        self._login("view_licenciapermiso")
+        self.juan.cargo_interno = self.oficina_directorio
+        self.juan.save()
+        sin_oficina = Agente.objects.create(
+            agente_nombres="Luis", agente_apellidos="Sosa", sexo=self.ana.sexo, dni=30444555, cuil="20304445556",
+            fecha_ingreso=date(2000, 1, 1), cargo_interno=self.oficina_directorio,
+        )
+        parametros = {"oficina": self.oficina_directorio.pk, "anio": 2024}
+        respuesta = self.client.get(self.url, parametros)
+        self.assertEqual([fila["agente"] for fila in respuesta.context["filas"]], [self.ana])
+
+        respuesta = self.client.get(self.url, {**parametros, "incluir_designados": "on"})
+        filas = respuesta.context["filas"]
+        self.assertEqual([fila["agente"] for fila in filas], [self.ana, self.juan, sin_oficina])
+        self.assertEqual([fila["agente"].designado for fila in filas], [False, True, True])
+        self.assertTrue(respuesta.context["varias_oficinas"])
+        self.assertContains(respuesta, "Designación temporal")
+
+    def test_sin_filtro_solo_muestra_el_formulario(self):
+        self._login("view_licenciapermiso")
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotIn("filas", respuesta.context)
+        self.assertContains(respuesta, 'name="oficina"')
+        # La tarjeta del menu Reportes aparece para quien tiene el permiso.
+        self.assertContains(respuesta, f'href="{self.url}"')
+
+
+class ImportarRegistroLicenciasTest(TestCase):
+    """Comando importar_registro_licencias: registro dia a dia del sistema de
+    asistencia (una fila por licencia, agente por DNI)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+        masculino = GeneroAgente.objects.get_or_create(generoagente_nombre="Masculino")[0]
+        femenino = GeneroAgente.objects.get_or_create(generoagente_nombre="Femenino")[0]
+        self.juan = Agente.objects.create(
+            agente_nombres="Juan", agente_apellidos="Perez", sexo=masculino,
+            dni=20111222, cuil="20201112223", fecha_ingreso=date(2000, 1, 1),
+        )
+        self.ana = Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos="Lopez", sexo=femenino,
+            dni=27333444, cuil="27273334445", fecha_ingreso=date(2000, 1, 1),
+        )
+        self.fuera_del_registro = Agente.objects.create(
+            agente_nombres="Luis", agente_apellidos="Diaz", sexo=masculino,
+            dni=22555666, cuil="20225556667", fecha_ingreso=date(2000, 1, 1),
+        )
+
+        def tipo(categoria, nombre, unidad="DC"):
+            return TipoLicenciaPermiso.objects.create(
+                tipolicenciapermiso_categoria=categoria, tipolicenciapermiso_nombre=nombre,
+                tipolicenciapermiso_unidad=unidad, tipolicenciapermiso_tope_periodo="VAR",
+            )
+        self.anual = tipo("LOR", "Anual")
+        self.adelanto = tipo("LOR", "Anual Proporcional")
+        self.salud = tipo("LOR", "Motivos de Salud (Enfermedad o lesión común)")
+        self.particulares = tipo("PER", "Razones Particulares", unidad="HS")
+        self.examenes = tipo("LEX", "Permiso por Exámenes", unidad="DH")
+        self.psa = tipo("LEX", "Exámenes de Control PSA")
+        self.papanicolau = tipo("LEX", "Examen de Papanicolau y/o Mamografía")
+        for anio in (2025, 2026):
+            PeriodoLicencia.objects.create(
+                periodolicencia_categoria="LOR_ANUAL", periodolicencia_anio=anio,
+                periodolicencia_apertura=date(anio, 12, 15), periodolicencia_fecha_limite_solicitud=date(anio + 1, 3, 31),
+            )
+
+    def _xlsx(self, filas):
+        import openpyxl
+        import os
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        for titulo in ("", "", "", "Salir del registro", "Hora de exportación: x", "Operador: x", "Periodo: x"):
+            ws.append([titulo])
+        ws.append(["Nombre", "ID", "Tipo de permiso", "Fecha de inicio de la salida", "Fecha de finalización de la salida", "Comentario"])
+        for fila in filas:
+            ws.append(list(fila))
+        ruta = os.path.join(self.tmp.name, "registro.xlsx")
+        wb.save(ruta)
+        return ruta
+
+    def _importar(self, filas, *extra):
+        from io import StringIO
+        from django.core.management import call_command
+        import os
+        ruta = self._xlsx(filas)
+        call_command(
+            "importar_registro_licencias", "--file", ruta,
+            "--errores-file", os.path.join(self.tmp.name, "errores.xlsx"), *extra, stdout=StringIO(),
+        )
+
+    def _licencia(self, agente, tipo):
+        return LicenciaPermiso.objects.get(licenciapermiso_agente=agente, licenciapermiso_tipo=tipo)
+
+    def test_loa_va_al_periodo_del_rotulo_y_distingue_anual_de_adelanto(self):
+        self._importar([
+            ("JUAN PEREZ", "20111222", "L.O.A 2025", "2026-02-02", "2026-02-11", "-"),
+            ("ANA LOPEZ", "27333444", "L.O.A 2026", "2026-09-07", "2026-09-08", "-"),
+        ])
+        anual = self._licencia(self.juan, self.anual)
+        self.assertEqual(anual.licenciapermiso_periodo.periodolicencia_anio, 2025)
+        self.assertEqual(anual.licenciapermiso_cantidad, 10)
+        self.assertEqual(anual.licenciapermiso_fecha_hasta, date(2026, 2, 11))
+        self.assertEqual(dias_usados(self.juan, self.anual, 2025), 10)
+        self.assertEqual(dias_usados(self.juan, self.anual, 2026), 0)
+
+        adelanto = self._licencia(self.ana, self.adelanto)
+        self.assertEqual(adelanto.licenciapermiso_periodo.periodolicencia_anio, 2026)
+
+    def test_cantidad_segun_unidad_y_art_52_53_segun_sexo(self):
+        self._importar([
+            # Viernes a lunes: 4 corridos, 2 habiles.
+            ("JUAN PEREZ", "20111222", "Motivos Salud 14A", "2026-03-06", "2026-03-09", "Certificado"),
+            ("JUAN PEREZ", "20111222", "Permiso Examen Art. 36", "2026-03-13", "2026-03-16", "-"),
+            ("JUAN PEREZ", "20111222", "Art 50 inc4 Razones Particulares", "2026-03-20", "2026-03-20", "-"),
+            ("JUAN PEREZ", "20111222", "Art 52 53", "2026-04-01", "2026-04-01", "-"),
+            ("ANA LOPEZ", "27333444", "Art 52 53", "2026-04-01", "2026-04-01", "-"),
+        ])
+        salud = self._licencia(self.juan, self.salud)
+        self.assertEqual(salud.licenciapermiso_cantidad, 4)
+        self.assertTrue(salud.licenciapermiso_motivo.endswith("Motivos Salud 14A. Certificado"))
+        self.assertEqual(self._licencia(self.juan, self.examenes).licenciapermiso_cantidad, 2)
+        self.assertEqual(self._licencia(self.juan, self.particulares).licenciapermiso_cantidad, round(6.5))
+        self.assertTrue(LicenciaPermiso.objects.filter(licenciapermiso_agente=self.juan, licenciapermiso_tipo=self.psa).exists())
+        self.assertTrue(LicenciaPermiso.objects.filter(licenciapermiso_agente=self.ana, licenciapermiso_tipo=self.papanicolau).exists())
+
+    def test_ignora_rotulos_sin_tipo_y_no_importables(self):
+        self._importar([
+            ("JUAN PEREZ", "20111222", "Comisión de Servicios", "2026-03-06", "2026-03-06", "-"),
+            ("JUAN PEREZ", "20111222", "Permiso Justificado", "2026-03-09", "2026-03-09", "-"),
+        ])
+        self.assertFalse(LicenciaPermiso.objects.exists())
+
+    def test_respeta_licencia_cargada_a_mano_superpuesta(self):
+        manual = LicenciaPermiso.objects.create(
+            licenciapermiso_agente=self.juan, licenciapermiso_tipo=self.salud,
+            licenciapermiso_fecha_desde=date(2026, 3, 9), licenciapermiso_cantidad=1,
+        )
+        self._importar([("JUAN PEREZ", "20111222", "Motivos Salud 14A", "2026-03-06", "2026-03-10", "-")])
+        self.assertEqual(list(LicenciaPermiso.objects.all()), [manual])
+
+    def test_anula_sinteticos_reemplazados_solo_de_agentes_del_registro(self):
+        from personalizador.licencias import LICENCIA_IMPORTADA_MOTIVO_PREFIJO
+        def sintetico(agente, hoja, anio):
+            return LicenciaPermiso.objects.create(
+                licenciapermiso_agente=agente, licenciapermiso_tipo=self.salud,
+                licenciapermiso_fecha_desde=date(anio, 1, 1), licenciapermiso_cantidad=5,
+                licenciapermiso_motivo=f"{LICENCIA_IMPORTADA_MOTIVO_PREFIJO} Total anual registrado en la hoja '{hoja}' para {anio}.",
+            )
+        reemplazado = sintetico(self.juan, "MOTIVOS DE SALUD 2026", 2026)
+        otra_hoja = sintetico(self.juan, "MOTIVOS DE SALUD 2025", 2025)
+        ajeno = sintetico(self.fuera_del_registro, "MOTIVOS DE SALUD 2026", 2026)
+
+        self._importar([("JUAN PEREZ", "20111222", "Motivos Salud 14A", "2026-03-06", "2026-03-06", "-")])
+
+        for licencia in (reemplazado, otra_hoja, ajeno):
+            licencia.refresh_from_db()
+        self.assertTrue(reemplazado.licenciapermiso_anulada)
+        self.assertFalse(otra_hoja.licenciapermiso_anulada)
+        self.assertFalse(ajeno.licenciapermiso_anulada)
+        self.assertEqual(dias_usados(self.juan, self.salud, 2026), 1)
+
+    def test_reejecutar_no_duplica_y_dry_run_no_guarda(self):
+        filas = [("JUAN PEREZ", "20111222", "Motivos Salud 14A", "2026-03-06", "2026-03-09", "-")]
+        self._importar(filas, "--dry-run")
+        self.assertFalse(LicenciaPermiso.objects.exists())
+        self._importar(filas)
+        self._importar(filas)
+        self.assertEqual(LicenciaPermiso.objects.count(), 1)

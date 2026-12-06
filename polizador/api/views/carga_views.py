@@ -49,6 +49,7 @@ from api.schemas.carga_schemas import (
     PolizaMovimientoOut, PolizaMovimientoCreate, PolizaMovimientoUpdate,
 )
 from carga.models import (
+    obras_con_ficha_prefetch,
     Area,
     Aseguradora,
     Certificado,
@@ -920,10 +921,7 @@ def datatable_obras(
 @router.get("/datatables/obras/{id}/detalle/")
 @decorate_view(require_model_perm(Obra))
 def datatable_obras_detalle(request, id: int):
-    o = get_object_or_404(
-        Obra.objects.select_related("obra_empresa", "obra_programa").prefetch_related("obra_madre"),
-        id=id,
-    )
+    o = get_object_or_404(obras_con_ficha_prefetch(Obra.objects.all()), id=id)
     html = render_to_string(
         "ajax_datatable/carga/obra/render_row_details.html",
         {"model": Obra, "object": o},

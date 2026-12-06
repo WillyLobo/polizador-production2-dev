@@ -1,5 +1,3 @@
-from datetime import date
-
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.utils.decorators import method_decorator
@@ -7,6 +5,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
 from django.views import generic
 
+from personalizador.licencias import vencimiento_saldo_corte
 from personalizador.models import CorteLicencia, LicenciaPermiso
 from personalizador.forms.cortelicenciaforms import CorteLicenciaForm
 from core.mixins import DeleteRelatedObjectsMixin
@@ -26,7 +25,7 @@ class CrearCorteLicencia(PermissionRequiredMixin, generic.CreateView):
 		initial = super().get_initial()
 		licencia = self.get_licencia()
 		initial["cortelicencia_licencia"] = licencia
-		initial["cortelicencia_fecha_vencimiento"] = date(licencia.licenciapermiso_fecha_desde.year + 1, 4, 30)
+		initial["cortelicencia_fecha_vencimiento"] = vencimiento_saldo_corte(licencia)
 		return initial
 
 	def get_context_data(self, **kwargs):
