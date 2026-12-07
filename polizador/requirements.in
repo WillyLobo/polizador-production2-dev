@@ -18,7 +18,7 @@ google-api-core==2.44.0
 google-cloud-documentai==3.17.0
 google-cloud-storage==3.17.2
 google-cloud-vision==3.16.0
-gunicorn==26.2.0
+gunicorn==27.0.1
 Jinja2==3.1.6
 Markdown==3.11.4
 numba==0.68.1
