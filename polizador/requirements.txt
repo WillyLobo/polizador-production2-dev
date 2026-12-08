@@ -331,7 +331,7 @@ requests==2.34.2
     #   requests-oauthlib
 requests-oauthlib==2.0.0
     # via google-auth-oauthlib
-sentry-sdk==2.72.0
+sentry-sdk==3.0.2
     # via -r requirements.in
 six==1.17.0
     # via python-dateutil
