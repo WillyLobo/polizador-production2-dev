@@ -887,6 +887,8 @@ def _licenciapermiso_datatable_row(s: LicenciaPermiso, user) -> dict:
         "licenciapermiso_cantidad": s.licenciapermiso_cantidad,
         "licenciapermiso_anulada": "Sí" if s.licenciapermiso_anulada else "No",
         "licenciapermiso_importada": "Sí" if s.licenciapermiso_importada else "No",
+        "licenciapermiso_actuacion": s.licenciapermiso_actuacion or "",
+        "licenciapermiso_pendiente_resolucion": "Sí" if s.licenciapermiso_pendiente_resolucion else "No",
         "acciones": acciones,
     }
 
@@ -901,14 +903,19 @@ register_simple_datatable(
         "licenciapermiso_fecha_hasta": "licenciapermiso_fecha_hasta",
         "licenciapermiso_anulada": "licenciapermiso_anulada",
         "licenciapermiso_importada": "licenciapermiso_importada",
+        "licenciapermiso_actuacion": "licenciapermiso_actuacion",
+        "licenciapermiso_pendiente_resolucion": "licenciapermiso_pendiente_resolucion",
     },
     filter_fields={
         "licenciapermiso_agente": "licenciapermiso_agente__agente_apellidos__icontains",
         "licenciapermiso_tipo": "licenciapermiso_tipo__tipolicenciapermiso_nombre__icontains",
         "licenciapermiso_anulada": "licenciapermiso_anulada",
         "licenciapermiso_importada": "licenciapermiso_importada",
+        "licenciapermiso_actuacion": "licenciapermiso_actuacion__icontains",
+        "licenciapermiso_pendiente_resolucion": "licenciapermiso_pendiente_resolucion",
     },
     search_lookups=[
+        "licenciapermiso_actuacion__icontains",
         "licenciapermiso_agente__agente_apellidos__icontains",
         "licenciapermiso_agente__agente_nombres__icontains",
         "licenciapermiso_tipo__tipolicenciapermiso_nombre__icontains",
@@ -923,8 +930,17 @@ register_simple_datatable(
             ),
             default=Value(False), output_field=BooleanField(),
         ),
+        licenciapermiso_pendiente_resolucion=Case(
+            When(
+                licenciapermiso_actuacion_numero__isnull=False,
+                licenciapermiso_instrumento_resolucion__isnull=True,
+                licenciapermiso_anulada=False,
+                then=Value(True),
+            ),
+            default=Value(False), output_field=BooleanField(),
+        ),
     ),
-    boolean_filter_keys=frozenset({"licenciapermiso_anulada", "licenciapermiso_importada"}),
+    boolean_filter_keys=frozenset({"licenciapermiso_anulada", "licenciapermiso_importada", "licenciapermiso_pendiente_resolucion"}),
 )
 
 

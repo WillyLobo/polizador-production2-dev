@@ -93,7 +93,7 @@
         {% if perms.personalizador.add_agente %}
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">
-            <i class="bi bi-people me-1"></i>RRHH
+            <i class="bi bi-people me-1"></i>RRHH{% if licencias_pendientes_resolucion %} <span class="badge rounded-pill text-bg-warning" title="Licencias pendientes de resolución">{{ licencias_pendientes_resolucion }}</span>{% endif %}
           </a>
           <ul class="dropdown-menu dropdown-menu-lg-start">
             <li class="dropdown-item fw-bold text-muted"><small>CREAR</small></li>
@@ -120,6 +120,7 @@
             <li><a class="dropdown-item" href="{% url "personalizador:lista-agentes" %}"><i class="bi bi-list-ul me-1"></i>Agentes</a></li>
             <li><a class="dropdown-item" href="{% url "personalizador:lista-oficinas" %}"><i class="bi bi-list-ul me-1"></i>Oficinas</a></li>
             {% if perms.personalizador.view_licenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}"><i class="bi bi-calendar2-week me-1"></i>Licencias y Permisos</a></li>{% endif %}
+            {% if licencias_pendientes_resolucion %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}?pendientes=1"><i class="bi bi-hourglass-split me-1"></i>Pendientes de resolución <span class="badge text-bg-warning">{{ licencias_pendientes_resolucion }}</span></a></li>{% endif %}
             {% if perms.personalizador.view_tipolicenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-tipolicenciapermisos" %}"><i class="bi bi-list-ul me-1"></i>Tipos de Licencias/Permisos</a></li>{% endif %}
             {% if perms.personalizador.view_periodolicencia %}<li><a class="dropdown-item" href="{% url "personalizador:lista-periodolicencias" %}"><i class="bi bi-calendar-range me-1"></i>Períodos de Licencia</a></li>{% endif %}
             {% comment %}
