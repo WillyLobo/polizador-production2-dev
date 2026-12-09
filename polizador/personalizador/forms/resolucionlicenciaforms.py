@@ -19,6 +19,27 @@ def textos_de_formset(formset):
 	]
 
 
+# Texto de ejemplo que se muestra como placeholder (guía, no se guarda): un
+# bloque por párrafo, separados por una línea en blanco, con marcadores.
+EJEMPLO_CONSIDERANDOS = (
+	"Ej.:\n"
+	"Que por la misma {agente}, solicita licencia por {tipo}, prevista en el {articulo_ley}, "
+	"por el término de {cantidad} {periodo};\n"
+	"\n"
+	"Que la Dirección de Recursos Humanos informa que {el_la} agente reúne los requisitos "
+	"exigidos para acceder al beneficio solicitado;\n"
+	"\n"
+	"Que el suscripto se encuentra facultado para el dictado del presente acto;"
+)
+EJEMPLO_ARTICULOS = (
+	"Ej.:\n"
+	"Otórgase {al_agente}, licencia por {tipo} ({articulo_ley}), {remuneracion}, "
+	"por el término de {cantidad} {periodo}, conforme con el Visto y Considerando de la presente.\n"
+	"\n"
+	"Por la Dirección de Recursos Humanos, tómese conocimiento y notifíquese a quien corresponda."
+)
+
+
 class PlantillaResolucionLicenciaForm(forms.ModelForm):
 	required_css_class = "required"
 
@@ -31,8 +52,8 @@ class PlantillaResolucionLicenciaForm(forms.ModelForm):
 		)
 		widgets = {
 			"plantilla_tipo": forms.Select(attrs={"class": "form-control customSelect2"}),
-			"plantilla_considerandos": forms.Textarea(attrs={"class": "form-control", "rows": 12}),
-			"plantilla_articulos": forms.Textarea(attrs={"class": "form-control", "rows": 8}),
+			"plantilla_considerandos": forms.Textarea(attrs={"class": "form-control", "rows": 12, "placeholder": EJEMPLO_CONSIDERANDOS}),
+			"plantilla_articulos": forms.Textarea(attrs={"class": "form-control", "rows": 8, "placeholder": EJEMPLO_ARTICULOS}),
 		}
 
 	def __init__(self, *args, **kwargs):
