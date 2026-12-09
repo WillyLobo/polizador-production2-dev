@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+{% block title %}<title>{{ title }}</title>{% endblock title %}
+
+{{ form.media.css }}
+<div class="row">
+  <div class="col-lg-8">
+    <form id="mainForm" method="POST">
+      {% csrf_token %}
+      {{ form.non_field_errors }}
+      <div class="card mb-3">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">{{ title }}</div>
+        <div class="card-body p-2">
+          {{ form.plantilla_tipo.as_field_group }}
+          <p class="text-muted small mt-2 mb-1"><strong>VISTO:</strong> La Actuación Electrónica Nº{actuacion}; y <em>(fijo)</em></p>
+          {{ form.plantilla_considerandos.as_field_group }}
+          <p class="text-muted small mb-2 ms-2">{{ considerando_cierre }} <em>(fijo, se agrega al final)</em></p>
+          {{ form.plantilla_articulos.as_field_group }}
+          <p class="text-muted small mb-0 ms-2"><strong>Último artículo:</strong> {{ articulo_cierre }} <em>(fijo, se agrega al final)</em></p>
+        </div>
+      </div>
+    </form>
+  </div>
+  <div class="col-lg-4">
+    <div class="card mb-3">
+      <div class="card-header py-2 bg-body-tertiary fw-semibold small">Marcadores disponibles</div>
+      <div class="card-body p-2">
+        <p class="small text-muted">Se reemplazan por los datos de cada licencia al precargar el texto.</p>
+        <table class="table table-sm small mb-0">
+          <tbody>
+          {% for marcador, desc, ejemplo in marcadores %}
+            <tr>
+              <td><code>{{ marcador }}</code></td>
+              <td>{{ desc }}<br><span class="text-muted">{{ ejemplo }}</span></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{{ form.media.js }}
+{% endblock %}
+
+{% block actions %}
+  {% url 'personalizador:lista-plantillaresolucionlicencias' as volver_target %}
+  {% include "partials/form-actions.html" with volver_url=volver_target %}
+{% endblock %}

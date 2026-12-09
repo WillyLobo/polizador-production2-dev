@@ -14,8 +14,6 @@ django-redis==7.0.0
 django-select2==8.4.8
 django-simple-history==3.13.0
 django-storages==1.14.6
-docxcompose==2.2.0
-docxtpl==0.20.2
 gcsfs==2026.10.1
 google-api-core==2.45.0
 google-cloud-documentai==3.17.0

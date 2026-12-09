@@ -44,6 +44,11 @@
                 <label class="form-check-label ms-2" for="{{form.tipolicenciapermiso_compensacion_horaria.id_for_label}}">Requiere compensación de horario</label>
             </div>
         </div>
+        <div class="form-group form-check mb-2">
+            {{form.tipolicenciapermiso_requiere_resolucion}}
+            <label class="form-check-label" for="{{form.tipolicenciapermiso_requiere_resolucion.id_for_label}}">Requiere Resolución de Presidencia</label>
+            <div class="form-text">{{form.tipolicenciapermiso_requiere_resolucion.help_text}}</div>
+        </div>
         <div class="form-group">
             {{form.tipolicenciapermiso_observaciones.as_field_group}}
         </div>

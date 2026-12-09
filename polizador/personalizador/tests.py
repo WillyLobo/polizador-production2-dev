@@ -1071,3 +1071,258 @@ class ImportarRegistroLicenciasTest(TestCase):
         self._importar(filas)
         self._importar(filas)
         self.assertEqual(LicenciaPermiso.objects.count(), 1)
+
+
+class LicenciaResolucionPresidenciaTest(TestCase):
+    """Licencias de tipos con `requiere_resolucion`: se cargan con N° de Actuación
+    Electrónica, quedan pendientes hasta vincular la Resolución de Presidencia, cuyo
+    texto (.docx) se genera desde el sistema."""
+
+    def setUp(self):
+        from secretariador.models import InstrumentosLegalesResoluciones
+
+        genero, _ = GeneroAgente.objects.get_or_create(generoagente_nombre="Masculino")
+        self.agente = Agente.objects.create(
+            agente_nombres="Juan", agente_apellidos="Perez",
+            sexo=genero, dni=30111222, cuil="20301112223",
+            fecha_ingreso=date(2000, 1, 1),
+        )
+        self.tipo = TipoLicenciaPermiso.objects.create(
+            tipolicenciapermiso_categoria="LEX", tipolicenciapermiso_nombre="Asuntos Particulares",
+            tipolicenciapermiso_articulo="Art. 40", tipolicenciapermiso_unidad="DC",
+            tipolicenciapermiso_tope_periodo="VEZ", tipolicenciapermiso_remunerada="NO",
+            tipolicenciapermiso_requiere_resolucion=True,
+        )
+        self.tipo_sin_resolucion = TipoLicenciaPermiso.objects.create(
+            tipolicenciapermiso_categoria="PER", tipolicenciapermiso_nombre="Examen",
+            tipolicenciapermiso_unidad="DC", tipolicenciapermiso_tope_periodo="VAR",
+        )
+        self.resolucion = InstrumentosLegalesResoluciones.objects.create(
+            instrumentolegalresoluciones_tipo="P", instrumentolegalresoluciones_numero=15,
+            instrumentolegalresoluciones_ano="2026", instrumentolegalresoluciones_fecha_aprobacion=date(2026, 3, 5),
+        )
+        self.resolucion_directorio = InstrumentosLegalesResoluciones.objects.create(
+            instrumentolegalresoluciones_tipo="D", instrumentolegalresoluciones_numero=16,
+            instrumentolegalresoluciones_acta="10", instrumentolegalresoluciones_ano="2026",
+        )
+
+    def _licencia(self, numero=123, tipo=None, **kwargs):
+        datos = dict(
+            licenciapermiso_agente=self.agente, licenciapermiso_tipo=tipo or self.tipo,
+            licenciapermiso_fecha_desde=date(2026, 3, 1), licenciapermiso_fecha_hasta=date(2026, 3, 10),
+            licenciapermiso_cantidad=10,
+            licenciapermiso_actuacion_ano=2026 if numero is not None else None,
+            licenciapermiso_actuacion_numero=numero,
+        )
+        datos.update(kwargs)
+        return LicenciaPermiso(**datos)
+
+    def _guardar(self, licencia):
+        licencia.full_clean()
+        licencia.save()
+        licencia.refresh_from_db()
+        return licencia
+
+    def test_actuacion_obligatoria_si_el_tipo_requiere_resolucion(self):
+        with self.assertRaises(ValidationError) as ctx:
+            self._licencia(numero=None).full_clean()
+        self.assertIn("licenciapermiso_actuacion_numero", ctx.exception.message_dict)
+
+    def test_actuacion_no_obligatoria_para_otros_tipos(self):
+        self._licencia(numero=None, tipo=self.tipo_sin_resolucion).full_clean()
+
+    def test_historica_sin_actuacion_se_puede_editar(self):
+        """El registro histórico (cargado antes de marcar el tipo) no exige actuación al editarlo."""
+        licencia = self._licencia(numero=None, tipo=self.tipo_sin_resolucion)
+        licencia.save()
+        licencia.licenciapermiso_tipo = self.tipo
+        licencia.licenciapermiso_motivo = "Corrección"
+        licencia.full_clean()
+
+    def test_actuacion_formato_y_unica(self):
+        licencia = self._guardar(self._licencia())
+        self.assertEqual(licencia.licenciapermiso_actuacion, "E10-2026-123-AE")
+        self.assertEqual(licencia.actuacion_display, "E10-2026-123-AE")
+        with self.assertRaises(ValidationError):
+            self._licencia(licenciapermiso_fecha_desde=date(2026, 5, 1), licenciapermiso_fecha_hasta=date(2026, 5, 2), licenciapermiso_cantidad=2).full_clean()
+
+    def test_pendiente_hasta_vincular_resolucion(self):
+        licencia = self._guardar(self._licencia())
+        historica = self._licencia(numero=None, tipo=self.tipo_sin_resolucion)
+        historica.save()
+        self.assertTrue(licencia.pendiente_resolucion)
+        self.assertIsNone(licencia.licenciapermiso_fecha_otorgamiento)
+        self.assertEqual(list(LicenciaPermiso.objects.pendientes_de_resolucion()), [licencia])
+
+        licencia.licenciapermiso_instrumento_resolucion = self.resolucion
+        licencia = self._guardar(licencia)
+        self.assertFalse(licencia.pendiente_resolucion)
+        self.assertEqual(licencia.licenciapermiso_fecha_otorgamiento, date(2026, 3, 5))
+        self.assertFalse(LicenciaPermiso.objects.pendientes_de_resolucion().exists())
+
+    def test_anulada_no_queda_pendiente(self):
+        licencia = self._guardar(self._licencia())
+        licencia.licenciapermiso_anulada = True
+        licencia.save()
+        self.assertFalse(LicenciaPermiso.objects.pendientes_de_resolucion().exists())
+
+    def test_solo_resolucion_de_presidencia(self):
+        licencia = self._licencia(licenciapermiso_instrumento_resolucion=self.resolucion_directorio)
+        with self.assertRaises(ValidationError):
+            licencia.full_clean()
+
+    def test_datos_bloqueados_con_resolucion(self):
+        licencia = self._licencia(licenciapermiso_instrumento_resolucion=self.resolucion)
+        licencia = self._guardar(licencia)
+        licencia.licenciapermiso_cantidad = 5
+        licencia.licenciapermiso_fecha_hasta = date(2026, 3, 5)
+        with self.assertRaises(ValidationError):
+            licencia.full_clean()
+        # Quitando la resolución se puede corregir.
+        licencia.licenciapermiso_instrumento_resolucion = None
+        licencia.full_clean()
+
+    def test_texto_editado_se_descarta_si_cambian_los_datos(self):
+        licencia = self._guardar(self._licencia())
+        licencia.licenciapermiso_texto_resolucion = {"parrafos": ["x"], "articulo_uno": "y"}
+        licencia.save(update_fields=["licenciapermiso_texto_resolucion"])
+        licencia.licenciapermiso_motivo = "Sin cambios relevantes"
+        licencia.save()
+        licencia.refresh_from_db()
+        self.assertIsNotNone(licencia.licenciapermiso_texto_resolucion)
+        licencia.licenciapermiso_cantidad = 9
+        licencia.licenciapermiso_fecha_hasta = date(2026, 3, 9)
+        licencia.save()
+        licencia.refresh_from_db()
+        self.assertIsNone(licencia.licenciapermiso_texto_resolucion)
+
+    def test_texto_calculado(self):
+        from personalizador import resolucion_licencia
+
+        licencia = self._guardar(self._licencia())
+        parrafos, articulos = resolucion_licencia.calcular_texto(licencia)
+        self.assertIn("Art. 40 de la Ley Nº645-A", parrafos[0])
+        self.assertIn("desde el 01/03/2026 hasta el 10/03/2026 inclusive", parrafos[0])
+        self.assertIn("D.N.I. Nº30.111.222", parrafos[0])
+        self.assertIn("sin goce de haberes", articulos[0])
+        self.assertTrue(articulos[0].startswith("Otórgase al agente Sr. Juan Perez"))
+        self.assertEqual(articulos[1], resolucion_licencia.ARTICULO_RRHH)
+        self.assertEqual(resolucion_licencia.visto_texto(licencia), "La Actuación Electrónica NºE10-2026-123-AE; y ")
+
+    def test_docx_se_genera(self):
+        import io
+        from docx import Document
+        from personalizador import resolucion_licencia
+
+        base = io.BytesIO()
+        Document().save(base)
+        base.seek(0)
+        licencia = self._guardar(self._licencia())
+        out = resolucion_licencia.build_resolucion_licencia_docx(
+            base, visto=resolucion_licencia.visto_texto(licencia),
+            parrafos=["Que uno;"], articulos=["Otórgase.", "Notifíquese.", "Comuníquese a Liquidaciones."],
+        )
+        texto = "\n".join(p.text for p in Document(out).paragraphs)
+        self.assertIn("E10-2026-123-AE", texto)
+        self.assertIn("Por ello;", texto)
+        self.assertIn("Artículo 3º: Comuníquese a Liquidaciones.", texto)
+        # El cierre es siempre el último artículo, numerado a continuación.
+        self.assertIn("Artículo 4º: Regístrese, comuníquese y archívese.", texto)
+
+    def _plantilla(self, **kwargs):
+        from personalizador.models import PlantillaResolucionLicencia
+        datos = dict(
+            plantilla_tipo=self.tipo,
+            plantilla_considerandos="Que {agente} solicita {tipo} por {cantidad} {periodo};\n\nQue corresponde;",
+            plantilla_articulos="Otórgase {al_agente} licencia {remuneracion}.\n\nNotifíquese a {el_la} agente.",
+        )
+        datos.update(kwargs)
+        return PlantillaResolucionLicencia(**datos)
+
+    def test_plantilla_rechaza_marcadores_inexistentes(self):
+        plantilla = self._plantilla(plantilla_articulos="Otórgase a {agente.__class__} {inexistente}.")
+        with self.assertRaises(ValidationError) as ctx:
+            plantilla.full_clean()
+        self.assertIn("{agente.__class__}", str(ctx.exception))
+        self.assertIn("{inexistente}", str(ctx.exception))
+
+    def test_texto_desde_plantilla_y_restablecer(self):
+        from personalizador import resolucion_licencia
+
+        plantilla = self._plantilla()
+        plantilla.full_clean()
+        plantilla.save()
+        licencia = self._guardar(self._licencia())
+        parrafos, articulos = resolucion_licencia.texto_vigente(licencia)
+        self.assertEqual(parrafos[0], "Que el agente Sr. Juan Perez – D.N.I. Nº30.111.222 solicita Asuntos Particulares por 10 días corridos desde el 01/03/2026 hasta el 10/03/2026 inclusive;")
+        self.assertEqual(articulos, ["Otórgase al agente Sr. Juan Perez – D.N.I. Nº30.111.222 licencia sin goce de haberes.", "Notifíquese a el agente."])
+
+        # Texto editado: no lo pisa un cambio posterior de la plantilla.
+        licencia.licenciapermiso_texto_resolucion = {"parrafos": ["editado"], "articulos": ["art"]}
+        licencia.save(update_fields=["licenciapermiso_texto_resolucion"])
+        plantilla.plantilla_articulos = "Nuevo artículo."
+        plantilla.save()
+        self.assertEqual(resolucion_licencia.texto_vigente(licencia), (["editado"], ["art"]))
+
+    def test_vista_editar_texto(self):
+        from unittest import mock
+        user = UserModel.objects.create_user(username="rrhh2", password="pass1234!")
+        user.user_permissions.add(Permission.objects.get(codename="change_licenciapermiso", content_type__app_label="personalizador"))
+        self.client.login(username="rrhh2", password="pass1234!")
+        licencia = self._guardar(self._licencia())
+        url = reverse("personalizador:resolucion-licenciapermiso-texto", args=[licencia.pk])
+        datos = {
+            "parrafos-TOTAL_FORMS": "2", "parrafos-INITIAL_FORMS": "2",
+            "parrafos-0-texto": "Que uno;", "parrafos-1-texto": "Que dos;", "parrafos-1-DELETE": "on",
+            "articulos-TOTAL_FORMS": "3", "articulos-INITIAL_FORMS": "2",
+            "articulos-0-texto": "Otórgase.", "articulos-1-texto": "Notifíquese.", "articulos-2-texto": "Comuníquese.",
+            "accion": "guardar",
+        }
+        with mock.patch("personalizador.views.licenciapermisoviews.EncabezadoDocumento.vigente", return_value=object()):
+            self.assertEqual(self.client.get(url).status_code, 200)
+            resp = self.client.post(url, datos)
+            self.assertEqual(resp.status_code, 302)
+            licencia.refresh_from_db()
+            self.assertEqual(licencia.licenciapermiso_texto_resolucion, {
+                "parrafos": ["Que uno;"], "articulos": ["Otórgase.", "Notifíquese.", "Comuníquese."],
+            })
+            self.client.post(url, {"accion": "restablecer"})
+            licencia.refresh_from_db()
+            self.assertIsNone(licencia.licenciapermiso_texto_resolucion)
+
+    def test_vistas_plantilla(self):
+        user = UserModel.objects.create_user(username="rrhh3", password="pass1234!")
+        self.client.login(username="rrhh3", password="pass1234!")
+        url_lista = reverse("personalizador:lista-plantillaresolucionlicencias")
+        self.assertEqual(self.client.get(url_lista).status_code, 403)
+        for codename in ("view_plantillaresolucionlicencia", "add_plantillaresolucionlicencia"):
+            user.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        resp = self.client.get(url_lista)
+        self.assertContains(resp, "Asuntos Particulares")  # tipo sin plantilla
+        resp = self.client.get(reverse("personalizador:crear-plantillaresolucionlicencia"))
+        self.assertContains(resp, "{periodo}")
+
+    def test_vistas_de_resolucion(self):
+        user = UserModel.objects.create_user(username="rrhh", password="pass1234!")
+        self.client.login(username="rrhh", password="pass1234!")
+        licencia = self._guardar(self._licencia())
+        url_texto = reverse("personalizador:resolucion-licenciapermiso-texto", args=[licencia.pk])
+        self.assertEqual(self.client.get(url_texto).status_code, 403)
+
+        user.user_permissions.add(Permission.objects.get(codename="change_licenciapermiso", content_type__app_label="personalizador"))
+        # Sin documento base cargado no se puede generar.
+        self.assertEqual(self.client.get(url_texto).status_code, 500)
+        # Licencia sin actuación: no hay resolución que generar.
+        historica = self._licencia(numero=None, tipo=self.tipo_sin_resolucion)
+        historica.save()
+        resp = self.client.get(reverse("personalizador:resolucion-licenciapermiso-docx", args=[historica.pk]))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_formulario_bloquea_campos_con_resolucion(self):
+        from personalizador.forms.licenciapermisoforms import LicenciaPermisoForm
+
+        licencia = self._guardar(self._licencia(licenciapermiso_instrumento_resolucion=self.resolucion))
+        form = LicenciaPermisoForm(instance=licencia)
+        self.assertTrue(form.fields["licenciapermiso_cantidad"].disabled)
+        self.assertTrue(form.fields["licenciapermiso_actuacion_numero"].disabled)
+        self.assertFalse(form.fields["licenciapermiso_motivo"].disabled)

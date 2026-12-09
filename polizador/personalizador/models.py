@@ -1,4 +1,5 @@
 import os
+import re
 from django.db import models
 from django.db.models import Q
 from django.core.exceptions import ValidationError
@@ -831,24 +832,91 @@ class TipoLicenciaPermiso(models.Model):
     tipolicenciapermiso_compensacion_horaria = models.BooleanField("Requiere compensación de horario", default=False, help_text="Permisos que la ley obliga a devolver con horas de trabajo (ej. razones particulares, lactancia).")
     tipolicenciapermiso_observaciones = models.TextField("Observaciones", blank=True, null=True)
     tipolicenciapermiso_activo = models.BooleanField("Activo", default=True)
+    tipolicenciapermiso_requiere_resolucion = models.BooleanField(
+        "Requiere Resolución de Presidencia", default=False,
+        help_text="Las licencias nuevas de este tipo se cargan con su N° de Actuación Electrónica y se aprueban por Resolución de Presidencia generada desde el sistema.",
+    )
     tipolicenciapermiso_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     tipolicenciapermiso_history = HistoricalRecords()
 
     def __str__(self):
         return f"{self.tipolicenciapermiso_articulo} - {self.tipolicenciapermiso_nombre} ({self.get_tipolicenciapermiso_categoria_display()})"
 
+# Campos cuyo cambio deja desactualizado el texto de la resolución guardado en
+# `licenciapermiso_texto_resolucion` y, una vez vinculada la resolución, campos
+# que ya no se pueden modificar (ver `LicenciaPermiso.clean`).
+CAMPOS_RESOLUCION_LICENCIA = (
+    "licenciapermiso_agente_id",
+    "licenciapermiso_tipo_id",
+    "licenciapermiso_fecha_desde",
+    "licenciapermiso_fecha_hasta",
+    "licenciapermiso_cantidad",
+    "licenciapermiso_actuacion_jurisdiccion",
+    "licenciapermiso_actuacion_ano",
+    "licenciapermiso_actuacion_numero",
+)
+
+
+class LicenciaPermisoQuerySet(models.QuerySet):
+    def pendientes_de_resolucion(self):
+        """Solicitudes cargadas con N° de Actuación Electrónica que todavía no tienen
+        la Resolución de Presidencia vinculada. Las licencias sin actuación (registro
+        histórico/importado) nunca están pendientes."""
+        return self.filter(
+            licenciapermiso_actuacion_numero__isnull=False,
+            licenciapermiso_instrumento_resolucion__isnull=True,
+            licenciapermiso_anulada=False,
+        )
+
+
 class LicenciaPermiso(models.Model):
-    """Registro administrativo de una licencia/permiso ya otorgado a un agente (no hay
-    flujo de solicitud/aprobación: se carga el hecho consumado, respaldado o no por un
-    instrumento legal formal)."""
+    """Licencia/permiso de un agente. Dos modalidades de carga:
+
+    - Registro del hecho consumado (histórico/importado o tipos que no requieren
+      resolución): sin N° de Actuación, respaldado o no por un instrumento legal.
+    - Solicitud con N° de Actuación Electrónica (tipos con `requiere_resolucion`):
+      queda "pendiente de resolución" hasta que se vincula la Resolución de
+      Presidencia firmada, cuyo texto se genera desde el sistema. Los días se
+      computan desde la carga."""
     class Meta:
         verbose_name = "Licencia/Permiso"
         verbose_name_plural = "Licencias/Permisos"
         ordering = ("-licenciapermiso_fecha_desde",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["licenciapermiso_actuacion_jurisdiccion", "licenciapermiso_actuacion_ano", "licenciapermiso_actuacion_numero"],
+                name="unique_licenciapermiso_actuacion",
+                violation_error_message="Ya existe una licencia cargada con ese N° de Actuación Electrónica.",
+            ),
+        ]
+
+    objects = LicenciaPermisoQuerySet.as_manager()
 
     licenciapermiso_agente = models.ForeignKey("Agente", verbose_name="Agente", on_delete=models.CASCADE)
     licenciapermiso_tipo = models.ForeignKey("TipoLicenciaPermiso", verbose_name="Tipo", on_delete=models.CASCADE)
-    licenciapermiso_fecha_otorgamiento = models.DateField("Fecha de Otorgamiento", default=timezone.now)
+    licenciapermiso_fecha_otorgamiento = models.DateField(
+        "Fecha de Otorgamiento", default=timezone.now, blank=True, null=True,
+        help_text="En licencias con N° de Actuación se completa con la fecha de la Resolución al vincularla.",
+    )
+    # N° de Actuación Electrónica: mismo patrón que secretariador.Solicitud.solicitud_actuacion
+    # ("E10-2026-123-AE"). Vacío en el registro histórico.
+    licenciapermiso_actuacion_jurisdiccion = models.CharField("Jurisdicción", max_length=3, default="E10")
+    licenciapermiso_actuacion_numero = models.DecimalField(
+        "N° Actuación", max_digits=6, decimal_places=0, validators=[MinValueValidator(0)], blank=True, null=True,
+        help_text="Solo el número de la actuación. Sin prefijo, sufijo o Año.",
+    )
+    licenciapermiso_actuacion_ano = models.DecimalField(
+        "Año Actuación", max_digits=4, decimal_places=0, validators=[MinValueValidator(0)], blank=True, null=True,
+    )
+    licenciapermiso_actuacion = models.GeneratedField(
+        expression=ConcatOp('licenciapermiso_actuacion_jurisdiccion', models.Value("-"), 'licenciapermiso_actuacion_ano', models.Value("-"), 'licenciapermiso_actuacion_numero', models.Value("-AE")),
+        output_field=models.TextField("Actuación Electrónica", null=True),
+        db_persist=True,
+    )
+    licenciapermiso_texto_resolucion = models.JSONField(
+        "Texto de la Resolución", null=True, blank=True,
+        help_text="Considerandos y Artículo 1º editados desde la web. Si está vacío, se generan automáticamente.",
+    )
     licenciapermiso_fecha_desde = models.DateField("Fecha Desde")
     licenciapermiso_fecha_hasta = models.DateField("Fecha Hasta", blank=True, null=True)
     licenciapermiso_cantidad = models.PositiveIntegerField("Cantidad", help_text="En la unidad indicada por el tipo (días u horas).")
@@ -875,8 +943,87 @@ class LicenciaPermiso(models.Model):
     licenciapermiso_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     licenciapermiso_history = HistoricalRecords()
 
+    def get_absolute_url(self):
+        return reverse("personalizador:ver-licenciapermiso", kwargs={"pk": self.pk})
+
+    @property
+    def tiene_actuacion(self):
+        return self.licenciapermiso_actuacion_numero is not None
+
+    @property
+    def actuacion_display(self):
+        """N° de Actuación armado en Python (el GeneratedField solo se refresca al
+        recargar la instancia desde la base)."""
+        if not self.tiene_actuacion:
+            return None
+        return f"{self.licenciapermiso_actuacion_jurisdiccion}-{self.licenciapermiso_actuacion_ano}-{self.licenciapermiso_actuacion_numero}-AE"
+
+    @property
+    def pendiente_resolucion(self):
+        return (self.tiene_actuacion and not self.licenciapermiso_instrumento_resolucion_id
+                and not self.licenciapermiso_anulada)
+
+    def _valores_guardados(self):
+        if not self.pk:
+            return None
+        return LicenciaPermiso.objects.filter(pk=self.pk).values(
+            *CAMPOS_RESOLUCION_LICENCIA, "licenciapermiso_instrumento_resolucion_id").first()
+
+    def _clean_resolucion(self):
+        """Reglas del circuito de aprobación por Resolución de Presidencia."""
+        tipo = self.licenciapermiso_tipo if self.licenciapermiso_tipo_id else None
+        anterior = self._valores_guardados()
+        tenia_actuacion = bool(anterior and anterior["licenciapermiso_actuacion_numero"] is not None)
+
+        # La actuación es obligatoria para las licencias nuevas de tipos que
+        # requieren resolución (y no se puede quitar a una que ya la tenía); el
+        # registro histórico editado sigue sin exigirla.
+        if (tipo and tipo.tipolicenciapermiso_requiere_resolucion and not self.licenciapermiso_anulada
+                and not self.tiene_actuacion and (anterior is None or tenia_actuacion)):
+            raise ValidationError({"licenciapermiso_actuacion_numero": "Este tipo de licencia se aprueba por Resolución de Presidencia: cargue el N° de Actuación Electrónica."})
+
+        if self.tiene_actuacion and not self.licenciapermiso_actuacion_ano:
+            raise ValidationError({"licenciapermiso_actuacion_ano": "Indique el año de la actuación."})
+
+        if not self.tiene_actuacion:
+            if not self.licenciapermiso_fecha_otorgamiento:
+                raise ValidationError({"licenciapermiso_fecha_otorgamiento": "Indique la fecha de otorgamiento."})
+            return
+
+        if self.licenciapermiso_instrumento_decreto_id or self.licenciapermiso_instrumento_memorandum_id:
+            raise ValidationError("Las licencias con N° de Actuación se aprueban por Resolución de Presidencia: no vincule un Decreto ni un Memorandum.")
+
+        resolucion = self.licenciapermiso_instrumento_resolucion if self.licenciapermiso_instrumento_resolucion_id else None
+        if resolucion is not None:
+            if resolucion.instrumentolegalresoluciones_tipo != "P":
+                raise ValidationError({"licenciapermiso_instrumento_resolucion": "Debe ser una Resolución de Presidencia."})
+            # Bloqueo: con la resolución vinculada no se modifican los datos que
+            # ella aprueba. Para corregir, primero se quita la resolución.
+            if anterior and anterior["licenciapermiso_instrumento_resolucion_id"] and tenia_actuacion:
+                cambiados = [c for c in CAMPOS_RESOLUCION_LICENCIA if anterior[c] != getattr(self, c)]
+                if cambiados:
+                    raise ValidationError("La licencia ya tiene vinculada su Resolución: no se pueden modificar agente, tipo, fechas, cantidad ni actuación. Para corregirlos, primero quite la resolución.")
+            self.licenciapermiso_fecha_otorgamiento = resolucion.instrumentolegalresoluciones_fecha_aprobacion
+        else:
+            # Pendiente: todavía no fue otorgada.
+            self.licenciapermiso_fecha_otorgamiento = None
+
+    def save(self, *args, **kwargs):
+        # El texto editado de la resolución describe los datos de la licencia: si
+        # cambian, se descarta para que se vuelva a precargar (mismo criterio que
+        # secretariador.signals para Solicitud).
+        if self.pk and self.licenciapermiso_texto_resolucion:
+            anterior = LicenciaPermiso.objects.filter(pk=self.pk).values(*CAMPOS_RESOLUCION_LICENCIA).first()
+            if anterior and any(anterior[c] != getattr(self, c) for c in CAMPOS_RESOLUCION_LICENCIA):
+                self.licenciapermiso_texto_resolucion = None
+                update_fields = kwargs.get("update_fields")
+                if update_fields is not None and "licenciapermiso_texto_resolucion" not in update_fields:
+                    kwargs["update_fields"] = list(update_fields) + ["licenciapermiso_texto_resolucion"]
+        super().save(*args, **kwargs)
+
     def clean(self):
         super().clean()
+        self._clean_resolucion()
         instrumentos = [
             self.licenciapermiso_instrumento_resolucion_id,
             self.licenciapermiso_instrumento_decreto_id,
@@ -1044,6 +1191,48 @@ class CorteLicencia(models.Model):
 
     def __str__(self):
         return f"Corte - {self.cortelicencia_licencia} ({self.cortelicencia_fecha_reintegro})"
+
+class PlantillaResolucionLicencia(models.Model):
+    """Texto base, definido por RRHH, de la Resolución de Presidencia de un tipo de
+    licencia. Considerandos y artículos son bloques separados por una línea en
+    blanco, con marcadores entre llaves (ver `personalizador.resolucion_licencia.MARCADORES`).
+    Los tipos sin plantilla usan el texto automático del sistema. El "Por ello;"
+    final y el artículo de cierre ("Regístrese, comuníquese y archívese.") son fijos."""
+    class Meta:
+        verbose_name = "Plantilla de Resolución de Licencia"
+        verbose_name_plural = "Plantillas de Resolución de Licencia"
+        ordering = ("plantilla_tipo__tipolicenciapermiso_nombre",)
+
+    plantilla_tipo = models.OneToOneField(
+        "TipoLicenciaPermiso", verbose_name="Tipo de Licencia/Permiso",
+        on_delete=models.CASCADE, related_name="plantilla_resolucion",
+    )
+    plantilla_considerandos = models.TextField(
+        "Considerandos", help_text="Un considerando por bloque, separados por una línea en blanco. El \"Por ello;\" final se agrega solo.",
+    )
+    plantilla_articulos = models.TextField(
+        "Artículos", help_text="Del Artículo 1º al anteúltimo, uno por bloque separados por una línea en blanco (sin \"Artículo Nº:\"). El cierre \"Regístrese, comuníquese y archívese.\" se agrega solo.",
+    )
+    plantilla_uuid = models.UUIDField(default=compat.uuid7, editable=False)
+    plantilla_history = HistoricalRecords()
+
+    @staticmethod
+    def bloques(texto):
+        return [b.strip() for b in re.split(r"\n\s*\n", texto or "") if b.strip()]
+
+    def clean(self):
+        super().clean()
+        from personalizador.resolucion_licencia import marcadores_invalidos
+        for campo in ("plantilla_considerandos", "plantilla_articulos"):
+            invalidos = marcadores_invalidos(getattr(self, campo))
+            if invalidos:
+                raise ValidationError({campo: "Marcadores inexistentes: " + ", ".join("{" + m + "}" for m in invalidos)})
+        if not self.bloques(self.plantilla_articulos):
+            raise ValidationError({"plantilla_articulos": "Debe tener al menos el Artículo 1º."})
+
+    def __str__(self):
+        return f"Plantilla - {self.plantilla_tipo}"
+
 
 class DevolucionHorasPermiso(models.Model):
     class Meta:

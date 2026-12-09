@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% block title %}<title>Texto de la Resolución — {{ licencia.actuacion_display }}</title>{% endblock title %}
+
+<form id="mainForm" method="POST">
+  {% csrf_token %}
+
+  {% if error %}<div class="alert alert-danger py-2 small">{{ error }}</div>{% endif %}
+
+  <div class="card mb-3">
+    <div class="card-header py-2 bg-body-tertiary fw-semibold small">
+      Resolución de Presidencia — {{ licencia.licenciapermiso_tipo.tipolicenciapermiso_nombre }} — {{ licencia.licenciapermiso_agente }}
+    </div>
+    <div class="card-body p-2">
+      <p class="mb-1"><strong>VISTO:</strong> {{ visto }}</p>
+      <p class="text-muted small mb-0">
+        {% if licencia.licenciapermiso_texto_resolucion %}
+          Texto editado para esta licencia.
+        {% elif tiene_plantilla %}
+          Texto precargado desde la plantilla del tipo de licencia.
+        {% else %}
+          Texto automático (el tipo de licencia no tiene plantilla).
+        {% endif %}
+        Si cambian el agente, el tipo, las fechas, la cantidad o la actuación, el texto editado se descarta y se vuelve a precargar.
+      </p>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-header py-2 bg-body-tertiary fw-semibold small">Considerandos</div>
+    <div class="card-body p-2">
+      {{ parrafo_formset.management_form }}
+      <div id="bloques-parrafos">
+        {% for form in parrafo_formset %}
+          {% include "partials/bloque-texto-resolucion.html" with etiqueta="Considerando" %}
+        {% endfor %}
+      </div>
+      <template id="empty-parrafos">
+        {% with form=parrafo_formset.empty_form %}{% include "partials/bloque-texto-resolucion.html" with etiqueta="Considerando" %}{% endwith %}
+      </template>
+      <button type="button" class="btn btn-sm btn-outline-success agregar-bloque" data-prefix="parrafos">
+        <i class="bi bi-plus-circle me-1"></i>Agregar considerando
+      </button>
+      <p class="text-muted small mb-0 mt-2 ms-2">{{ considerando_cierre }} <em>(fijo)</em></p>
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-header py-2 bg-body-tertiary fw-semibold small">Artículos</div>
+    <div class="card-body p-2">
+      {{ articulo_formset.management_form }}
+      <div id="bloques-articulos">
+        {% for form in articulo_formset %}
+          {% include "partials/bloque-texto-resolucion.html" with etiqueta="Artículo" %}
+        {% endfor %}
+      </div>
+      <template id="empty-articulos">
+        {% with form=articulo_formset.empty_form %}{% include "partials/bloque-texto-resolucion.html" with etiqueta="Artículo" %}{% endwith %}
+      </template>
+      <button type="button" class="btn btn-sm btn-outline-success agregar-bloque" data-prefix="articulos">
+        <i class="bi bi-plus-circle me-1"></i>Agregar artículo
+      </button>
+      <p class="text-muted small mb-0 mt-2 ms-2"><strong>Último artículo:</strong> {{ articulo_cierre }} <em>(fijo)</em></p>
+    </div>
+  </div>
+</form>
+
+<form id="restablecerForm" method="POST">
+  {% csrf_token %}
+  <input type="hidden" name="accion" value="restablecer">
+</form>
+
+<script>
+(function() {
+  // Numeración visible (1º, 2º...) de los bloques no marcados para quitar.
+  function renumerar(prefix) {
+    var n = 0;
+    $("#bloques-" + prefix + " .bloque-texto").each(function() {
+      var quitado = $(this).find("input[name$='-DELETE']").is(":checked");
+      $(this).toggleClass("opacity-50", quitado);
+      $(this).find(".bloque-numero").text(quitado ? "(se quita)" : (++n) + "º");
+    });
+  }
+
+  $(document).on("click", ".agregar-bloque", function() {
+    var prefix = $(this).data("prefix");
+    var $total = $("#id_" + prefix + "-TOTAL_FORMS");
+    var idx = parseInt($total.val(), 10);
+    var html = $("#empty-" + prefix).html().replace(/__prefix__/g, idx);
+    $("#bloques-" + prefix).append(html);
+    $total.val(idx + 1);
+    renumerar(prefix);
+  });
+
+  $(document).on("change", "input[name$='-DELETE']", function() {
+    renumerar($(this).closest("[id^='bloques-']").attr("id").replace("bloques-", ""));
+  });
+
+  $(document).ready(function() {
+    renumerar("parrafos");
+    renumerar("articulos");
+  });
+})();
+</script>
+{% endblock %}
+
+{% block actions %}
+<nav class="form-actions-bar py-2 d-print-none">
+  <div class="container-fluid d-flex flex-wrap gap-2 justify-content-end">
+    <a href="{{ licencia.get_absolute_url }}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-arrow-left me-1"></i>Volver
+    </a>
+    {% if licencia.licenciapermiso_texto_resolucion %}
+    <button type="submit" form="restablecerForm" class="btn btn-sm btn-outline-warning"
+            onclick="return confirm('Se descarta el texto editado y se vuelve a precargar desde {% if tiene_plantilla %}la plantilla{% else %}el texto automático{% endif %}. ¿Continuar?');">
+      <i class="bi bi-arrow-counterclockwise me-1"></i>Restablecer desde {% if tiene_plantilla %}plantilla{% else %}texto automático{% endif %}
+    </button>
+    {% endif %}
+    <button type="submit" form="mainForm" name="accion" value="guardar" class="btn btn-sm btn-outline-primary">
+      <i class="bi bi-check2 me-1"></i>Guardar y volver
+    </button>
+    <button type="submit" form="mainForm" name="accion" value="generar" class="btn btn-sm btn-primary">
+      <i class="bi bi-file-earmark-word me-1"></i>Generar documento (.docx)
+    </button>
+  </div>
+</nav>
+{% endblock %}

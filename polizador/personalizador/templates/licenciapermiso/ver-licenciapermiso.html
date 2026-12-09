@@ -6,6 +6,7 @@
   <div class="card-header py-2 bg-body-tertiary fw-semibold small">
     {{ object.licenciapermiso_tipo }} - {{ object.licenciapermiso_agente }}
     {% if object.licenciapermiso_anulada %}<span class="badge text-bg-danger ms-2">Anulada</span>{% endif %}
+    {% if object.pendiente_resolucion %}<span class="badge text-bg-warning ms-2">Pendiente de resolución</span>{% endif %}
   </div>
   <div class="card-body p-2">
     <dl class="row mb-0">
@@ -15,8 +16,13 @@
       <dt class="col-sm-3">Tipo</dt>
       <dd class="col-sm-9">{{ object.licenciapermiso_tipo }} ({{ object.licenciapermiso_tipo.get_tipolicenciapermiso_categoria_display }})</dd>
 
+      {% if object.tiene_actuacion %}
+      <dt class="col-sm-3">Actuación Electrónica</dt>
+      <dd class="col-sm-9">{{ object.actuacion_display }}</dd>
+      {% endif %}
+
       <dt class="col-sm-3">Fecha de Otorgamiento</dt>
-      <dd class="col-sm-9">{{ object.licenciapermiso_fecha_otorgamiento }}</dd>
+      <dd class="col-sm-9">{{ object.licenciapermiso_fecha_otorgamiento|default:"-" }}</dd>
 
       <dt class="col-sm-3">Desde / Hasta</dt>
       <dd class="col-sm-9">{{ object.licenciapermiso_fecha_desde }}{% if object.licenciapermiso_fecha_hasta %} - {{ object.licenciapermiso_fecha_hasta }}{% endif %}</dd>
@@ -47,6 +53,27 @@
     </dl>
   </div>
 </div>
+
+{% if object.tiene_actuacion and perms.personalizador.change_licenciapermiso %}
+<div class="card mb-3">
+  <div class="card-header py-2 bg-body-tertiary fw-semibold small">Resolución de Presidencia</div>
+  <div class="card-body p-2">
+    {% if object.pendiente_resolucion %}
+    <p class="small mb-2">
+      Generá el texto, descargalo y firmalo en la plataforma de firma digital. Luego cargá la
+      Resolución firmada en Secretaría y vinculala editando esta licencia.
+    </p>
+    {% endif %}
+    <a href="{% url 'personalizador:resolucion-licenciapermiso-texto' object.id %}" class="btn btn-sm btn-outline-primary">
+      <i class="bi bi-pencil-square me-1"></i>Editar texto
+    </a>
+    <a href="{% url 'personalizador:resolucion-licenciapermiso-docx' object.id %}" class="btn btn-sm btn-primary">
+      <i class="bi bi-file-earmark-word me-1"></i>Descargar .docx
+    </a>
+    {% if object.licenciapermiso_texto_resolucion %}<span class="small text-muted ms-2">Con texto editado</span>{% endif %}
+  </div>
+</div>
+{% endif %}
 
 {% if object.corte %}
 <div class="card mb-3">

@@ -19,6 +19,7 @@ from personalizador.views.agenteviews import *
 from personalizador.views.licenciapermisoviews import *
 from personalizador.views.cortelicenciaviews import *
 from personalizador.views.tipolicenciapermisoviews import *
+from personalizador.views.plantillaresolucionlicenciaviews import *
 from personalizador.views.periodolicenciaviews import *
 from personalizador.views.organigramaviews import *
 from personalizador.views.reportesviews import *
@@ -116,6 +117,8 @@ licenciapermiso_patterns = [
 	path("licencias/crear/<pk>", UpdateLicenciaPermiso.as_view(), name="update-licenciapermiso"),
 	path("licencias/eliminar/<pk>", EliminarLicenciaPermiso.as_view(), name="eliminar-licenciapermiso"),
 	path("licencias/ver/<pk>", VerLicenciaPermiso.as_view(), name="ver-licenciapermiso"),
+	path("licencias/<pk>/resolucion/texto", editar_texto_resolucion_licencia, name="resolucion-licenciapermiso-texto"),
+	path("licencias/<pk>/resolucion/docx", resolucion_licencia_docx, name="resolucion-licenciapermiso-docx"),
 	path("licencias/control/agente/<pk>", ControlLicenciasAgente, name="control-licencias-agente"),
 ]
 cortelicencia_patterns = [
@@ -123,6 +126,12 @@ cortelicencia_patterns = [
 	path("licencias/corte/<pk>", UpdateCorteLicencia.as_view(), name="update-cortelicencia"),
 	path("licencias/corte/eliminar/<pk>", EliminarCorteLicencia.as_view(), name="eliminar-cortelicencia"),
 ]
+plantillaresolucionlicencia_patterns = [
+	path("crear/plantillaresolucionlicencia/", CrearPlantillaResolucionLicencia.as_view(), name="crear-plantillaresolucionlicencia"),
+	path("crear/plantillaresolucionlicencia/<pk>", UpdatePlantillaResolucionLicencia.as_view(), name="update-plantillaresolucionlicencia"),
+	path("eliminar/plantillaresolucionlicencia/<pk>", EliminarPlantillaResolucionLicencia.as_view(), name="eliminar-plantillaresolucionlicencia"),
+]
+
 tipolicenciapermiso_patterns = [
 	path("crear/tipolicenciapermiso/", CrearTipoLicenciaPermiso.as_view(), name="crear-tipolicenciapermiso"),
 	path("crear/tipolicenciapermiso/<pk>", UpdateTipoLicenciaPermiso.as_view(), name="update-tipolicenciapermiso"),
@@ -153,6 +162,7 @@ ajax = [
 	path("listas/agentes", PaginaListaAgentes, name="lista-agentes"),
 	path("listas/licenciapermisos", PaginaListaLicenciaPermisos, name="lista-licenciapermisos"),
 	path("listas/tipolicenciapermisos", PaginaListaTipoLicenciaPermisos, name="lista-tipolicenciapermisos"),
+	path("listas/plantillaresolucionlicencias", PaginaListaPlantillaResolucionLicencias, name="lista-plantillaresolucionlicencias"),
 	path("listas/periodolicencias", PaginaListaPeriodoLicencias, name="lista-periodolicencias"),
 ]
 
@@ -176,4 +186,5 @@ urlpatterns += agente_patterns
 urlpatterns += licenciapermiso_patterns
 urlpatterns += cortelicencia_patterns
 urlpatterns += tipolicenciapermiso_patterns
+urlpatterns += plantillaresolucionlicencia_patterns
 urlpatterns += periodolicencia_patterns

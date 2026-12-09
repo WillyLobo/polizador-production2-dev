@@ -212,6 +212,15 @@ class instrumentoresolucionwidget(LoginRequiredMixin, s2forms.ModelSelect2Widget
         "instrumentolegalresoluciones_descripcion__icontains",
     ]
 
+class instrumentoresolucionpresidenciawidget(instrumentoresolucionwidget):
+    """Solo Resoluciones de Presidencia: las licencias con N° de Actuación se
+    aprueban por Resolución de Presidencia (no de Directorio)."""
+    def filter_queryset(self, request, term, queryset=None, **dependent_fields):
+        if queryset is None:
+            queryset = self.get_queryset()
+        queryset = queryset.filter(instrumentolegalresoluciones_tipo="P")
+        return super().filter_queryset(request, term, queryset, **dependent_fields)
+
 class InstrumentoDecretoLicenciaDependentWidgetMixin:
     """Acota las opciones de decreto según el tipo de licencia elegido en el campo hermano
     'licenciapermiso_tipo': solo aplica a los dos tipos que un decreto puede establecer

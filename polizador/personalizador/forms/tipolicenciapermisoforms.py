@@ -17,6 +17,7 @@ class TipoLicenciaPermisoForm(forms.ModelForm):
 			"tipolicenciapermiso_antiguedad_meses",
 			"tipolicenciapermiso_requiere_certificado",
 			"tipolicenciapermiso_compensacion_horaria",
+			"tipolicenciapermiso_requiere_resolucion",
 			"tipolicenciapermiso_observaciones",
 			"tipolicenciapermiso_activo",
 		)
@@ -31,6 +32,7 @@ class TipoLicenciaPermisoForm(forms.ModelForm):
 			"tipolicenciapermiso_antiguedad_meses": forms.NumberInput(attrs={"class": "form-control"}),
 			"tipolicenciapermiso_requiere_certificado": forms.CheckboxInput(attrs={"class": "form-check-input"}),
 			"tipolicenciapermiso_compensacion_horaria": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+			"tipolicenciapermiso_requiere_resolucion": forms.CheckboxInput(attrs={"class": "form-check-input"}),
 			"tipolicenciapermiso_observaciones": forms.Textarea(attrs={"class": "form-control", "rows": 3}),
 			"tipolicenciapermiso_activo": forms.CheckboxInput(attrs={"class": "form-check-input"}),
 		}
