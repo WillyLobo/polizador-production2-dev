@@ -82,6 +82,8 @@ et-xmlfile==2.0.0
     # via openpyxl
 execnet==2.1.2
     # via pytest-xdist
+flatbuffers==25.12.19
+    # via onnxruntime
 frozenlist==1.8.0
     # via
     #   aiohttp
@@ -187,6 +189,8 @@ multidict==6.9.1
     # via
     #   aiohttp
     #   yarl
+networkx==3.7
+    # via pymupdf
 numba==0.68.1
     # via -r requirements.in
 numexpr==2.14.2
@@ -197,12 +201,16 @@ numpy==2.2.6
     #   db-dtypes
     #   numba
     #   numexpr
+    #   onnxruntime
     #   pandas
     #   pandas-gbq
+    #   pymupdf
 oauthlib==4.0.1
     # via requests-oauthlib
 odfpy==1.4.1
     # via -r requirements.in
+onnxruntime==1.32.0
+    # via pymupdf
 openpyxl==3.1.5
     # via -r requirements.in
 opentelemetry-api==1.45.2
@@ -211,6 +219,7 @@ packaging==26.2
     # via
     #   db-dtypes
     #   google-cloud-bigquery
+    #   onnxruntime
     #   pandas-gbq
     #   pikepdf
     #   pytesseract
@@ -252,9 +261,12 @@ protobuf==7.35.0
     #   googleapis-common-protos
     #   grpc-google-iam-v1
     #   grpcio-status
+    #   onnxruntime
     #   proto-plus
 psutil==7.2.2
-    # via pandas-gbq
+    # via
+    #   pandas-gbq
+    #   pymupdf
 psycopg2-binary==2.9.13
     # via -r requirements.in
 pyarrow==25.0.0
@@ -279,8 +291,19 @@ pydata-google-auth==1.9.1
     # via pandas-gbq
 pygments==2.20.0
     # via pytest
-pymupdf==1.28.2
-    # via -r requirements.in
+pymupdf==2.2
+    # via
+    #   -r requirements.in
+    #   pymupdf-layout
+    #   pymupdf4llm
+pymupdf-layout==2.2
+    # via
+    #   pymupdf
+    #   pymupdf4llm
+pymupdf4llm==2.2
+    # via
+    #   pymupdf
+    #   pymupdf-layout
 pytesseract==0.3.13
     # via -r requirements.in
 pytest==9.0.3
@@ -305,6 +328,8 @@ python-ldap==3.4.8
     # via django-auth-ldap
 python-magic==0.4.27
     # via -r requirements.in
+pyyaml==6.0.4
+    # via pymupdf
 redis==8.0.0
     # via django-redis
 requests==2.34.2
@@ -328,6 +353,8 @@ sqlparse==0.6.0
     #   django-debug-toolbar
 tablib==3.10.0
     # via django-import-export
+tabulate==0.10.0
+    # via pymupdf
 typing-extensions==4.15.0
     # via
     #   grpcio
