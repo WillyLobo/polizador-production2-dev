@@ -7,14 +7,14 @@ from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views import generic
 
-from personalizador.models import LicenciaPermiso, Agente, CorteLicencia
+from personalizador.models import LicenciaPermiso, Agente, CorteLicencia, PlantillaResolucionLicencia
 from personalizador.forms.licenciapermisoforms import LicenciaPermisoForm, DevolucionHorasPermisoFormset
 from personalizador.licencias import (
 	resumen_agente, saldos_pendientes_agente, get_periodo,
 	LICENCIA_ANUAL_ORDINARIA_NOMBRE, LICENCIA_ANUAL_INVIERNO_NOMBRE,
 )
 from personalizador import resolucion_licencia
-from secretariador.forms.textoactuacionform import ArticuloUnoForm, ParrafoFormSet
+from personalizador.forms.resolucionlicenciaforms import BloqueTextoFormSet, textos_de_formset
 from secretariador.models import EncabezadoDocumento
 from core.mixins import DeleteRelatedObjectsMixin, FormsetViewMixin
 
@@ -136,37 +136,47 @@ SIN_ENCABEZADO = (
 @login_required
 @permission_required("personalizador.change_licenciapermiso", raise_exception=True)
 def editar_texto_resolucion_licencia(request, pk):
-	"""Revisión/edición de considerandos y Artículo 1º antes de generar el .docx
-	(equivalente a secretariador.views.textoactuacionviews.revisar_texto_actuacion,
-	sin el Artículo 2º de montos propio de viáticos)."""
+	"""Revisión/edición de considerandos y artículos (del 1º al anteúltimo) antes de
+	generar el .docx. El "Por ello;" y el artículo de cierre son fijos."""
 	licencia = _licencia_con_actuacion(pk)
 	if EncabezadoDocumento.vigente() is None:
 		return HttpResponseServerError(SIN_ENCABEZADO)
 
-	if request.method == "POST":
-		parrafo_formset = ParrafoFormSet(request.POST, prefix="parrafos")
-		articulo_uno_form = ArticuloUnoForm(request.POST, prefix="articulo_uno")
-		if parrafo_formset.is_valid() and articulo_uno_form.is_valid():
-			licencia.licenciapermiso_texto_resolucion = {
-				"parrafos": [form.cleaned_data["texto"] for form in parrafo_formset],
-				"articulo_uno": articulo_uno_form.cleaned_data["articulo_uno"],
-			}
-			licencia.save(update_fields=["licenciapermiso_texto_resolucion"])
-			if request.POST.get("accion") == "guardar":
-				return redirect(licencia.get_absolute_url())
-			return redirect("personalizador:resolucion-licenciapermiso-docx", pk=licencia.pk)
-	else:
-		parrafos, articulo_uno = resolucion_licencia.texto_vigente(licencia)
-		parrafo_formset = ParrafoFormSet(prefix="parrafos", initial=[{"texto": t} for t in parrafos])
-		articulo_uno_form = ArticuloUnoForm(prefix="articulo_uno", initial={"articulo_uno": articulo_uno})
+	if request.method == "POST" and request.POST.get("accion") == "restablecer":
+		licencia.licenciapermiso_texto_resolucion = None
+		licencia.save(update_fields=["licenciapermiso_texto_resolucion"])
+		return redirect("personalizador:resolucion-licenciapermiso-texto", pk=licencia.pk)
 
+	error = None
+	if request.method == "POST":
+		parrafo_formset = BloqueTextoFormSet(request.POST, prefix="parrafos")
+		articulo_formset = BloqueTextoFormSet(request.POST, prefix="articulos")
+		if parrafo_formset.is_valid() and articulo_formset.is_valid():
+			parrafos = textos_de_formset(parrafo_formset)
+			articulos = textos_de_formset(articulo_formset)
+			if not parrafos or not articulos:
+				error = "La resolución necesita al menos un considerando y el Artículo 1º."
+			else:
+				licencia.licenciapermiso_texto_resolucion = {"parrafos": parrafos, "articulos": articulos}
+				licencia.save(update_fields=["licenciapermiso_texto_resolucion"])
+				if request.POST.get("accion") == "guardar":
+					return redirect(licencia.get_absolute_url())
+				return redirect("personalizador:resolucion-licenciapermiso-docx", pk=licencia.pk)
+	else:
+		parrafos, articulos = resolucion_licencia.texto_vigente(licencia)
+		parrafo_formset = BloqueTextoFormSet(prefix="parrafos", initial=[{"texto": t} for t in parrafos])
+		articulo_formset = BloqueTextoFormSet(prefix="articulos", initial=[{"texto": t} for t in articulos])
+
+	tiene_plantilla = PlantillaResolucionLicencia.objects.filter(plantilla_tipo_id=licencia.licenciapermiso_tipo_id).exists()
 	context = {
 		"licencia": licencia,
 		"visto": resolucion_licencia.visto_texto(licencia),
 		"parrafo_formset": parrafo_formset,
-		"articulo_uno_form": articulo_uno_form,
-		"considerandos_fijos": resolucion_licencia.CONSIDERANDOS_FIJOS_FINALES,
-		"articulos_fijos": [(n, t) for n, t in enumerate(resolucion_licencia.ARTICULOS_FIJOS, start=2)],
+		"articulo_formset": articulo_formset,
+		"considerando_cierre": resolucion_licencia.CONSIDERANDO_CIERRE,
+		"articulo_cierre": resolucion_licencia.ARTICULO_CIERRE,
+		"tiene_plantilla": tiene_plantilla,
+		"error": error,
 	}
 	return render(request, "licenciapermiso/editar-texto-resolucion.html", context)
 

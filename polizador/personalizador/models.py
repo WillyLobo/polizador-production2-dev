@@ -1,4 +1,5 @@
 import os
+import re
 from django.db import models
 from django.db.models import Q
 from django.core.exceptions import ValidationError
@@ -1190,6 +1191,48 @@ class CorteLicencia(models.Model):
 
     def __str__(self):
         return f"Corte - {self.cortelicencia_licencia} ({self.cortelicencia_fecha_reintegro})"
+
+class PlantillaResolucionLicencia(models.Model):
+    """Texto base, definido por RRHH, de la Resolución de Presidencia de un tipo de
+    licencia. Considerandos y artículos son bloques separados por una línea en
+    blanco, con marcadores entre llaves (ver `personalizador.resolucion_licencia.MARCADORES`).
+    Los tipos sin plantilla usan el texto automático del sistema. El "Por ello;"
+    final y el artículo de cierre ("Regístrese, comuníquese y archívese.") son fijos."""
+    class Meta:
+        verbose_name = "Plantilla de Resolución de Licencia"
+        verbose_name_plural = "Plantillas de Resolución de Licencia"
+        ordering = ("plantilla_tipo__tipolicenciapermiso_nombre",)
+
+    plantilla_tipo = models.OneToOneField(
+        "TipoLicenciaPermiso", verbose_name="Tipo de Licencia/Permiso",
+        on_delete=models.CASCADE, related_name="plantilla_resolucion",
+    )
+    plantilla_considerandos = models.TextField(
+        "Considerandos", help_text="Un considerando por bloque, separados por una línea en blanco. El \"Por ello;\" final se agrega solo.",
+    )
+    plantilla_articulos = models.TextField(
+        "Artículos", help_text="Del Artículo 1º al anteúltimo, uno por bloque separados por una línea en blanco (sin \"Artículo Nº:\"). El cierre \"Regístrese, comuníquese y archívese.\" se agrega solo.",
+    )
+    plantilla_uuid = models.UUIDField(default=compat.uuid7, editable=False)
+    plantilla_history = HistoricalRecords()
+
+    @staticmethod
+    def bloques(texto):
+        return [b.strip() for b in re.split(r"\n\s*\n", texto or "") if b.strip()]
+
+    def clean(self):
+        super().clean()
+        from personalizador.resolucion_licencia import marcadores_invalidos
+        for campo in ("plantilla_considerandos", "plantilla_articulos"):
+            invalidos = marcadores_invalidos(getattr(self, campo))
+            if invalidos:
+                raise ValidationError({campo: "Marcadores inexistentes: " + ", ".join("{" + m + "}" for m in invalidos)})
+        if not self.bloques(self.plantilla_articulos):
+            raise ValidationError({"plantilla_articulos": "Debe tener al menos el Artículo 1º."})
+
+    def __str__(self):
+        return f"Plantilla - {self.plantilla_tipo}"
+
 
 class DevolucionHorasPermiso(models.Model):
     class Meta:

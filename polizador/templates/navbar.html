@@ -122,6 +122,7 @@
             {% if perms.personalizador.view_licenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}"><i class="bi bi-calendar2-week me-1"></i>Licencias y Permisos</a></li>{% endif %}
             {% if licencias_pendientes_resolucion %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}?pendientes=1"><i class="bi bi-hourglass-split me-1"></i>Pendientes de resolución <span class="badge text-bg-warning">{{ licencias_pendientes_resolucion }}</span></a></li>{% endif %}
             {% if perms.personalizador.view_tipolicenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-tipolicenciapermisos" %}"><i class="bi bi-list-ul me-1"></i>Tipos de Licencias/Permisos</a></li>{% endif %}
+            {% if perms.personalizador.view_plantillaresolucionlicencia %}<li><a class="dropdown-item" href="{% url "personalizador:lista-plantillaresolucionlicencias" %}"><i class="bi bi-file-earmark-text me-1"></i>Plantillas de Resolución de Licencia</a></li>{% endif %}
             {% if perms.personalizador.view_periodolicencia %}<li><a class="dropdown-item" href="{% url "personalizador:lista-periodolicencias" %}"><i class="bi bi-calendar-range me-1"></i>Períodos de Licencia</a></li>{% endif %}
             {% comment %}
             <li><a class="dropdown-item" href="{% url "personalizador:lista-directorios" %}"><i class="bi bi-list-ul me-1"></i>Directorios</a></li>

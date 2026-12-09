@@ -1,0 +1,11 @@
+<div class="bloque-texto form-group mb-2">
+  <div class="d-flex justify-content-between align-items-center">
+    <label class="form-label small text-muted mb-1">{{ etiqueta }} <span class="bloque-numero"></span></label>
+    <div class="form-check form-check-inline small mb-1">
+      {{ form.DELETE }}
+      <label class="form-check-label text-danger" for="{{ form.DELETE.id_for_label }}">Quitar</label>
+    </div>
+  </div>
+  {{ form.texto.errors }}
+  {{ form.texto }}
+</div>

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+{% block title %}<title>Plantillas de Resolución de Licencia</title>{% endblock title %}
+
+<div class="card mb-3">
+  <div class="card-header py-2 bg-body-tertiary fw-semibold small d-flex justify-content-between align-items-center">
+    <span>Plantillas de Resolución de Licencia</span>
+    {% if perms.personalizador.add_plantillaresolucionlicencia %}
+    <a href="{% url 'personalizador:crear-plantillaresolucionlicencia' %}" class="btn btn-sm btn-outline-success">
+      <i class="bi bi-plus-circle me-1"></i>Nueva
+    </a>
+    {% endif %}
+  </div>
+  <div class="card-body p-2">
+    <table class="table table-sm table-striped align-middle mb-0">
+      <thead><tr><th>Tipo de Licencia/Permiso</th><th>Considerandos</th><th>Artículos</th><th>Acciones</th></tr></thead>
+      <tbody>
+      {% for plantilla in plantillas %}
+        <tr>
+          <td>{{ plantilla.plantilla_tipo }}</td>
+          <td>{{ plantilla.plantilla_considerandos|truncatechars:120 }}</td>
+          <td>{{ plantilla.plantilla_articulos|truncatechars:120 }}</td>
+          <td class="text-nowrap">
+            {% if perms.personalizador.change_plantillaresolucionlicencia %}<a href="{% url 'personalizador:update-plantillaresolucionlicencia' plantilla.pk %}">{{ editimglink|safe }}</a>{% endif %}
+            {% if perms.personalizador.delete_plantillaresolucionlicencia %}<a href="{% url 'personalizador:eliminar-plantillaresolucionlicencia' plantilla.pk %}">{{ eliminarimglink|safe }}</a>{% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="text-muted small">Todavía no hay plantillas: las resoluciones usan el texto automático.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if tipos_sin_plantilla %}
+<div class="card mb-3">
+  <div class="card-header py-2 bg-body-tertiary fw-semibold small">Tipos que requieren resolución y usan el texto automático</div>
+  <div class="card-body p-2">
+    <ul class="mb-0 small">
+    {% for tipo in tipos_sin_plantilla %}
+      <li>{{ tipo }}{% if perms.personalizador.add_plantillaresolucionlicencia %} — <a href="{% url 'personalizador:crear-plantillaresolucionlicencia' %}?tipo={{ tipo.pk }}">crear plantilla</a>{% endif %}</li>
+    {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
