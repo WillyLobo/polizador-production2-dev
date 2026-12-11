@@ -18,6 +18,7 @@
   .org-toggle i { display: inline-block; transition: transform .15s; }
   .org-nombre { cursor: pointer; text-decoration: none; }
   .org-nivel { width: 1.6rem; }
+  .org-codigo { font-family: var(--bs-font-monospace); font-size: .75rem; }
   .org-nivel-directorio { background: #C98A2D; }
   .org-nivel-gerencia { background: #2F6FB0; }
   .org-nivel-direccion { background: #2F8F72; }
@@ -44,7 +45,7 @@
       <div class="card-body">
         <div class="d-flex flex-wrap gap-2 mb-2">
           <input type="search" id="orgBuscar" class="form-control form-control-sm flex-grow-1" style="max-width: 22rem"
-                 placeholder="Buscar unidad, CUOF o autoridad…" aria-label="Buscar en el organigrama">
+                 placeholder="Buscar unidad, CUOF, UNGI o autoridad…" aria-label="Buscar en el organigrama">
           <button type="button" class="btn btn-sm btn-outline-secondary" id="orgExpandir">Expandir todo</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" id="orgContraer">Contraer todo</button>
           <div class="form-check form-switch ms-auto align-self-center">

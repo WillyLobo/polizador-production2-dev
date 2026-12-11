@@ -1837,6 +1837,14 @@ class OrganigramaEditorTest(TestCase):
             nodos = {n.clave for n in self._nodos(arbol_organigrama(incluir_bajas=True))}
         self.assertIn(f"departamento-{self.cerrado.pk}", nodos)
 
+    def test_arbol_muestra_cuof_y_ungi(self):
+        self.direccion.direccion_ungi = "4321"
+        self.direccion.save()
+        html = self.client.get(reverse("personalizador:organigrama-editar")).content.decode()
+        self.assertIn('<span title="CUOF">DI-1</span> · <span title="UNGI">UNGI 4321</span>', html)
+        self.assertIn('<span title="CUOF">DE-1</span></span>', html)  # sin UNGI no se agrega nada
+        self.assertIn("certificaciones di-1 4321 ", html)  # el buscador también encuentra por UNGI
+
     def test_pagina_del_editor(self):
         respuesta = self.client.get(reverse("personalizador:organigrama-editar"))
         self.assertEqual(respuesta.status_code, 200)

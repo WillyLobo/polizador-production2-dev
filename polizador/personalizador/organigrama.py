@@ -223,6 +223,10 @@ class NodoOrganigrama:
         return getattr(self.unidad, f"{self.nivel}_cuof")
 
     @property
+    def ungi(self):
+        return getattr(self.unidad, f"{self.nivel}_ungi")
+
+    @property
     def autoridad(self):
         return getattr(self.unidad, f"{self.nivel}_autoridad_a_cargo_fk")
 

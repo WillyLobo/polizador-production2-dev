@@ -1,6 +1,6 @@
 <li class="org-nodo{% if not nodo.unidad.activo %} org-baja{% endif %}" data-clave="{{ nodo.clave }}" data-nivel="{{ nodo.nivel }}"
     {% if editable and nodo.nivel != "directorio" %}data-url-mover="{% url "personalizador:organigrama-mover" nodo.nivel nodo.unidad.pk %}"{% endif %}
-    data-texto="{{ nodo.unidad|lower }} {{ nodo.cuof|default:''|lower }} {{ nodo.autoridad.agente_nombreyapellido|default:''|lower }}">
+    data-texto="{{ nodo.unidad|lower }} {{ nodo.cuof|default:''|lower }} {{ nodo.ungi|default:''|lower }} {{ nodo.autoridad.agente_nombreyapellido|default:''|lower }}">
   <div class="org-fila d-flex align-items-center gap-2"{% if editable and nodo.nivel != "directorio" and nodo.unidad.activo %} draggable="true" title="Arrastrala sobre otra unidad para cambiar su dependencia"{% endif %}>
     {% if nodo.hijos %}
       <button type="button" class="org-toggle btn btn-link btn-sm p-0" aria-expanded="true" aria-label="Expandir o contraer {{ nodo.unidad }}"><i class="bi bi-chevron-down"></i></button>
@@ -8,6 +8,7 @@
       <span class="org-toggle"></span>
     {% endif %}
     <span class="badge org-nivel org-nivel-{{ nodo.nivel }}" title="{{ nodo.nombre_nivel }}">{% if nodo.nivel == "directorio" %}D{% elif nodo.nivel == "gerencia" %}G{% elif nodo.nivel == "direccion" %}Di{% else %}De{% endif %}</span>
+    {% if nodo.cuof or nodo.ungi %}<span class="org-codigo small text-muted text-nowrap">{% if nodo.cuof %}<span title="CUOF">{{ nodo.cuof }}</span>{% endif %}{% if nodo.ungi %}{% if nodo.cuof %} · {% endif %}<span title="UNGI">UNGI {{ nodo.ungi }}</span>{% endif %}</span>{% endif %}
     <a class="org-nombre" href="#{{ nodo.clave }}"
        hx-get="{% url "personalizador:organigrama-unidad" nodo.nivel nodo.unidad.pk %}" hx-target="#orgPanel">{{ nodo.unidad }}</a>
     {% if not nodo.unidad.activo %}<span class="badge text-bg-secondary">baja</span>{% endif %}
