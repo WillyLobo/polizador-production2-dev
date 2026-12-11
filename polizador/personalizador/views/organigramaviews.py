@@ -203,6 +203,8 @@ def _render_panel(request, unidad, mensaje=None, cambio=False):
 		"puede_agregar": unidad.activo and bool(_niveles_que_puede_agregar(request.user, unidad)),
 		"puede_designar": unidad.activo and request.user.has_perm("personalizador.add_designacionautoridad"),
 		"puede_corregir_designacion": request.user.has_perm("personalizador.change_designacionautoridad"),
+		"puede_mover_agentes": unidad.activo and request.user.has_perm("personalizador.change_agente"),
+		"puede_reestructurar": unidad.activo and puede_cambiar and request.user.has_perm("personalizador.change_agente"),
 	})
 	respuesta = render(request, "organigrama/_panel.html", ficha)
 	if cambio:
@@ -217,6 +219,8 @@ URL_ACCION = {
 	"baja": "personalizador:organigrama-baja",
 	"reactivar": "personalizador:organigrama-reactivar",
 	"designar": "personalizador:organigrama-designar",
+	"reestructurar": "personalizador:organigrama-reestructurar",
+	"mover-agentes": "personalizador:organigrama-mover-agentes",
 }
 
 
@@ -418,4 +422,70 @@ def OrganigramaInstrumentoDesignacionView(request, pk):
 	return _render_accion(request, unidad, f"Instrumento de la designación de {designacion.designacion_agente.agente_nombreyapellido}", "organigrama/_form_campos.html", {
 		"form": form, "accion": "instrumento",
 		"url_accion": reverse("personalizador:organigrama-instrumento-designacion", args=[designacion.pk]),
+	})
+
+
+@login_required
+@permission_required("personalizador.change_agente", raise_exception=True)
+def OrganigramaMoverAgentesView(request, nivel, pk):
+	"""Traslada a otra unidad los agentes elegidos en la lista del panel."""
+	from personalizador.forms.organigramaforms import MoverAgentesForm
+	from personalizador.models import Agente
+	from personalizador.organigrama import mover_agentes, unidades_activas
+
+	origen = _unidad_o_404(nivel, pk)
+	opciones = unidades_activas(excluir=[(nivel, origen.pk)])
+	if request.method == "POST":
+		form = MoverAgentesForm(request.POST, opciones=opciones)
+	else:
+		form = MoverAgentesForm(initial={"agentes": request.GET.getlist("agentes")}, opciones=opciones)
+	if request.method == "POST" and form.is_valid():
+		destino = form.cleaned_data["destino"]
+		try:
+			movidos = mover_agentes(form.cleaned_data["agentes"], destino, motivo=form.cleaned_data["motivo"])
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			return _render_panel(request, origen, f"{len(movidos)} agente(s) trasladado(s) a {destino}.", cambio=True)
+	ids = request.POST.getlist("agentes") if request.method == "POST" else request.GET.getlist("agentes")
+	elegidos = Agente.objects.filter(pk__in=[i for i in ids if str(i).isdigit()]).order_by("agente_apellidos", "agente_nombres")
+	return _render_accion(request, origen, "Trasladar agentes", "organigrama/_form_mover_agentes.html", {
+		"form": form, "accion": "mover-agentes", "elegidos": elegidos,
+	})
+
+
+@login_required
+@permission_required("personalizador.change_agente", raise_exception=True)
+def OrganigramaReestructurarView(request, nivel, pk):
+	"""Fusiona la unidad en otra: le pasa sus agentes y la da de baja."""
+	from personalizador.forms.organigramaforms import ReestructurarUnidadForm
+	from personalizador.organigrama import agentes_afectados, claves_de_la_rama, reestructurar_unidad, unidades_activas
+
+	origen = _unidad_o_404(nivel, pk)
+	_exigir(request, "change", nivel)
+	form = ReestructurarUnidadForm(request.POST or None, opciones=unidades_activas(excluir=claves_de_la_rama(origen)))
+	if request.method == "POST" and form.is_valid():
+		destino = form.cleaned_data["destino"]
+		try:
+			resultado = reestructurar_unidad(origen, destino, motivo=form.cleaned_data["motivo"], fecha=form.cleaned_data["fecha"])
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			mensaje = (
+				f"{origen} absorbida por {destino}: {len(resultado.agentes_movidos)} agente(s) y "
+				f"{len(resultado.designaciones_movidas)} designación(es) temporal(es) trasladados."
+			)
+			for unidad, bloqueos in resultado.unidades_que_siguen_activas:
+				mensaje += f" {unidad} sigue activa porque tiene {'; '.join(bloqueos)}."
+			return _render_panel(request, destino, mensaje, cambio=True)
+	oficinas = list(origen.oficinas_propias().filter(activo=True))
+	agentes = list(agentes_afectados(oficinas))
+	ids = {o.pk for o in oficinas}
+	dependientes = [u for queryset in origen.dependientes_directos() for u in queryset.filter(activo=True)]
+	return _render_accion(request, origen, "Reestructurar / fusionar", "organigrama/_form_reestructurar.html", {
+		"form": form, "accion": "reestructurar",
+		"agentes_habituales": [a for a in agentes if a.oficina_id in ids],
+		"agentes_designados": [a for a in agentes if a.cargo_interno_id in ids],
+		"dependientes_activos": dependientes,
+		"vigente": origen.designacion_vigente(),
 	})

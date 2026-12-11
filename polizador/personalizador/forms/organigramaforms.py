@@ -38,6 +38,25 @@ class AgregarDependienteForm(forms.Form):
 		self.fields["nivel"].widget.attrs["class"] = "form-select form-select-sm"
 
 
+def _elegir_unidad(campo, opciones):
+	"""Carga en `campo` (ChoiceField) las unidades de `opciones` ({nivel: [unidades]}),
+	agrupadas por nivel, con valores "nivel-pk". Devuelve {valor: unidad}."""
+	unidades = {}
+	choices = [("", "---------")]
+	for nivel, lista in opciones.items():
+		if not lista:
+			continue
+		grupo = []
+		for unidad in lista:
+			clave = f"{nivel}-{unidad.pk}"
+			unidades[clave] = unidad
+			grupo.append((clave, str(unidad)))
+		choices.append((NOMBRES_NIVEL[nivel], grupo))
+	campo.choices = choices
+	campo.widget.attrs["class"] = "form-select form-select-sm"
+	return unidades
+
+
 class MoverUnidadForm(forms.Form):
 	nuevo_padre = forms.ChoiceField(label="Pasa a depender de")
 	motivo = forms.CharField(label="Motivo", max_length=100, required=False, help_text=MOTIVO_HELP,
@@ -46,19 +65,7 @@ class MoverUnidadForm(forms.Form):
 	def __init__(self, *args, opciones, **kwargs):
 		"""opciones: {nivel: [unidades]} (organigrama.padres_posibles)."""
 		super().__init__(*args, **kwargs)
-		self.unidades = {}
-		choices = [("", "---------")]
-		for nivel, unidades in opciones.items():
-			if not unidades:
-				continue
-			grupo = []
-			for unidad in unidades:
-				clave = f"{nivel}-{unidad.pk}"
-				self.unidades[clave] = unidad
-				grupo.append((clave, str(unidad)))
-			choices.append((NOMBRES_NIVEL[nivel], grupo))
-		self.fields["nuevo_padre"].choices = choices
-		self.fields["nuevo_padre"].widget.attrs["class"] = "form-select form-select-sm"
+		self.unidades = _elegir_unidad(self.fields["nuevo_padre"], opciones)
 
 	def clean_nuevo_padre(self):
 		return self.unidades[self.cleaned_data["nuevo_padre"]]
@@ -130,3 +137,34 @@ class InstrumentoDesignacionForm(AddRelatedPermissionMixin, forms.ModelForm):
 			"designacion_observaciones": forms.Textarea(attrs={"class": "form-control form-control-sm", "rows": 2}),
 		}
 		help_texts = {"designacion_resolucion": "Una resolución o un decreto, no ambos."}
+
+
+class ReestructurarUnidadForm(forms.Form):
+	destino = forms.ChoiceField(label="Unidad que la absorbe")
+	motivo = forms.CharField(label="Motivo / instrumento", max_length=100,
+		help_text="Queda en el historial de cada agente y de la unidad. Ej.: Resolución 1234/2026.",
+		widget=forms.TextInput(attrs={"class": "form-control form-control-sm"}))
+	fecha = forms.DateField(label="Fecha", widget=DateHTMLWidget(attrs={"class": "form-control form-control-sm", "type": "date"}))
+
+	def __init__(self, *args, opciones, **kwargs):
+		kwargs.setdefault("initial", {"fecha": timezone.localdate()})
+		super().__init__(*args, **kwargs)
+		self.unidades = _elegir_unidad(self.fields["destino"], opciones)
+
+	def clean_destino(self):
+		return self.unidades[self.cleaned_data["destino"]]
+
+
+class MoverAgentesForm(forms.Form):
+	agentes = forms.ModelMultipleChoiceField(queryset=Agente.objects.filter(activo=True), widget=forms.MultipleHiddenInput,
+		error_messages={"required": "Elegí al menos un agente de la lista."})
+	destino = forms.ChoiceField(label="Pasan a")
+	motivo = forms.CharField(label="Motivo", max_length=100, required=False, help_text=MOTIVO_HELP,
+		widget=forms.TextInput(attrs={"class": "form-control form-control-sm"}))
+
+	def __init__(self, *args, opciones, **kwargs):
+		super().__init__(*args, **kwargs)
+		self.unidades = _elegir_unidad(self.fields["destino"], opciones)
+
+	def clean_destino(self):
+		return self.unidades[self.cleaned_data["destino"]]

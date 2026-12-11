@@ -423,20 +423,38 @@ def mover_unidad(unidad, nuevo_padre, *, motivo=""):
     return unidad
 
 
+def cerrar_designacion_vigente(unidad, *, fecha, motivo):
+    """Cierra la designacion vigente de la unidad en `fecha` (al darla de baja) y, si era
+    un interino o "a cargo", le quita la designacion temporal en la unidad."""
+    vigente = unidad.designacion_vigente()
+    if vigente is None:
+        return None
+    vigente.designacion_hasta = max(fecha, vigente.designacion_desde)
+    vigente._change_reason = motivo
+    vigente.save()
+    if vigente.designacion_caracter != DesignacionAutoridad.CARACTER_TITULAR:
+        _quitar_designacion_temporal(vigente.designacion_agente, unidad.oficina_principal(), motivo)
+    return vigente
+
+
 @transaction.atomic
 def dar_de_baja(unidad, *, fecha, motivo=""):
     """Da de baja la unidad (y su Oficina). Falla si todavia tiene agentes activos o
     dependientes activos."""
     if not unidad.activo:
         raise ValidationError(f"'{unidad}' ya está dada de baja.")
+    motivo = motivo or "Baja de la unidad"
+    # Primero se cierra la designacion vigente: si es un interino, su designacion temporal
+    # en la unidad (que bloquearia la baja) se va con ella. Si la baja falla, la
+    # transaccion deshace el cierre.
+    cerrar_designacion_vigente(unidad, fecha=fecha, motivo=motivo)
     unidad.activo = False
     unidad.fecha_baja = fecha
     try:
         unidad.clean()
     except ValidationError as e:
-        unidad.activo, unidad.fecha_baja = True, None
         raise _mensajes(e)
-    unidad._change_reason = motivo or "Baja de la unidad"
+    unidad._change_reason = motivo
     unidad.save()
     return unidad
 
@@ -461,3 +479,82 @@ def reactivar(unidad, *, motivo=""):
         oficina._change_reason = unidad._change_reason
         oficina.save()
     return unidad
+
+
+# --- Movimientos de agentes y reestructuraciones desde la vista de edicion ---
+
+def unidades_activas(excluir=()):
+    """{nivel: [unidades activas]} para elegir un destino, sin las claves (nivel, pk) de `excluir`."""
+    excluir = set(excluir)
+    opciones = {}
+    for nivel, modelo in MODELOS_POR_NIVEL.items():
+        opciones[nivel] = [
+            u for u in modelo.objects.filter(activo=True).order_by(f"{nivel}_nombre")
+            if (nivel, u.pk) not in excluir
+        ]
+    return opciones
+
+
+def claves_de_la_rama(unidad):
+    """(nivel, pk) de la unidad y de todas las que dependen de ella (a cualquier profundidad)."""
+    filas = Oficina.objects.filter(**{f"cargo_{unidad.NIVEL}": unidad}).values(
+        *(f"cargo_{n}_id" for n in NIVELES_ORGANIGRAMA)
+    )
+    claves = {(unidad.NIVEL, unidad.pk)}
+    for fila in filas:
+        for nivel in niveles_inferiores(unidad.NIVEL):
+            if fila[f"cargo_{nivel}_id"]:
+                claves.add((nivel, fila[f"cargo_{nivel}_id"]))
+    return claves
+
+
+def _oficina_destino(destino):
+    if not destino.activo:
+        raise ValidationError(f"'{destino}' está dada de baja.")
+    oficina = destino.oficina_principal()
+    if oficina is None:
+        raise ValidationError(f"'{destino}' no tiene una oficina activa.")
+    return oficina
+
+
+@transaction.atomic
+def mover_agentes(agentes, destino, *, motivo=""):
+    """Pasa la oficina habitual de `agentes` a la de la unidad `destino`. Si alguno tenia
+    designacion temporal justo ahi, deja de tener sentido y se borra. Devuelve los movidos."""
+    oficina = _oficina_destino(destino)
+    motivo = motivo or f"Traslado a {destino}"
+    movidos = []
+    for agente in agentes:
+        if not agente.activo:
+            raise ValidationError(f"El agente {agente} no está activo.")
+        if agente.oficina_id == oficina.pk:
+            continue
+        agente.oficina = oficina
+        campos = ["oficina"]
+        if agente.cargo_interno_id == oficina.pk:
+            agente.cargo_interno = None
+            campos.append("cargo_interno")
+        agente._change_reason = motivo
+        agente.save(update_fields=campos)
+        movidos.append(agente)
+    return movidos
+
+
+@transaction.atomic
+def reestructurar_unidad(origen, destino, *, motivo, fecha):
+    """Fusiona `origen` en `destino`: pasa sus agentes activos (y designaciones temporales)
+    a la oficina de `destino` y da de baja sus oficinas. Si no le quedan dependientes
+    activos, tambien la unidad, cerrando su designacion de autoridad vigente."""
+    if not origen.activo:
+        raise ValidationError(f"'{origen}' ya está dada de baja.")
+    if (destino.NIVEL, destino.pk) in claves_de_la_rama(origen):
+        raise ValidationError("El destino no puede ser la misma unidad ni una que dependa de ella.")
+    oficina_destino = _oficina_destino(destino)
+    oficinas = list(origen.oficinas_propias().filter(activo=True))
+    if not oficinas:
+        raise ValidationError(f"'{origen}' no tiene oficinas activas.")
+    # Si le quedan dependientes activos la unidad sigue activa (se informa), y conserva su
+    # autoridad; si no, se da de baja y su designacion vigente se cierra.
+    if not any(queryset.filter(activo=True).exists() for queryset in origen.dependientes_directos()):
+        cerrar_designacion_vigente(origen, fecha=fecha, motivo=motivo)
+    return reestructurar_oficinas(oficinas, oficina_destino, motivo=motivo, fecha=fecha, dar_de_baja_unidades=True)

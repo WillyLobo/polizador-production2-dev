@@ -1,0 +1,5 @@
+{% if elegidos %}
+<p class="mb-1">Agentes elegidos ({{ elegidos|length }}):</p>
+<ul class="mb-2">{% for agente in elegidos %}<li>{{ agente.agente_apellidos }}, {{ agente.agente_nombres }}</li>{% endfor %}</ul>
+{% endif %}
+{% include "organigrama/_form_campos.html" %}

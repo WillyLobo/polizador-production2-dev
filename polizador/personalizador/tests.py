@@ -2121,3 +2121,144 @@ class OrganigramaDesignacionesPanelTest(TestCase):
     def test_editor_incluye_los_scripts_de_select2(self):
         respuesta = self.client.get(reverse("personalizador:organigrama-editar"))
         self.assertContains(respuesta, "django_select2")
+
+
+class OrganigramaReestructuracionPanelTest(TestCase):
+    """Trasladar agentes y reestructurar (fusionar) unidades desde el panel."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1")
+        self.direccion_a = Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Direccion A", direccion_cuof="DI-A")
+        self.direccion_b = Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Direccion B", direccion_cuof="DI-B")
+        self.Departamento = Departamento
+        self.dni = 30000000
+
+        self.user = UserModel.objects.create_user(username="org_rrhh2", password="pass1234!")
+        for codename in ("view_directorio", "change_agente", "change_direccion"):
+            self.user.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        self.client.login(username="org_rrhh2", password="pass1234!")
+
+    def _agente(self, unidad, **kwargs):
+        self.dni += 1
+        return Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos=f"Perez {self.dni}", sexo=self.genero,
+            dni=self.dni, cuil=f"27{self.dni}4", oficina=unidad.oficina_principal(), **kwargs,
+        )
+
+    # --- servicios ---
+
+    def test_mover_agentes(self):
+        from personalizador.organigrama import mover_agentes
+
+        agente = self._agente(self.direccion_a, cargo_interno=self.direccion_b.oficina_principal())
+        movidos = mover_agentes([agente], self.direccion_b, motivo="Nota 12/2026")
+        agente.refresh_from_db()
+        self.assertEqual(movidos, [agente])
+        self.assertEqual(agente.oficina, self.direccion_b.oficina_principal())
+        self.assertIsNone(agente.cargo_interno)
+        self.assertEqual(agente.agente_history.first().history_change_reason, "Nota 12/2026")
+
+    def test_mover_agentes_a_unidad_de_baja_se_rechaza(self):
+        from personalizador.organigrama import dar_de_baja, mover_agentes
+
+        agente = self._agente(self.direccion_a)
+        dar_de_baja(self.direccion_b, fecha=date(2026, 12, 1))
+        with self.assertRaises(ValidationError):
+            mover_agentes([agente], self.direccion_b)
+
+    def test_reestructurar_unidad_fusiona_y_cierra_la_autoridad(self):
+        from personalizador.organigrama import designar_autoridad, reestructurar_unidad
+
+        agente = self._agente(self.direccion_a)
+        interino = self._agente(self.gerencia)
+        designar_autoridad(self.direccion_a, interino, caracter="INT", desde=date(2026, 1, 1))
+
+        resultado = reestructurar_unidad(self.direccion_a, self.direccion_b, motivo="Res. 77/2026", fecha=date(2026, 12, 1))
+
+        agente.refresh_from_db()
+        interino.refresh_from_db()
+        self.direccion_a.refresh_from_db()
+        self.assertEqual(agente.oficina, self.direccion_b.oficina_principal())
+        self.assertIsNone(interino.cargo_interno)  # se cerro su designacion, no pasa al destino
+        self.assertFalse(self.direccion_a.activo)
+        self.assertIsNone(self.direccion_a.designacion_vigente())
+        self.assertEqual(self.direccion_a.designaciones().first().designacion_hasta, date(2026, 12, 1))
+        self.assertEqual(resultado.unidades_dadas_de_baja, [self.direccion_a])
+
+    def test_reestructurar_con_dependientes_deja_la_unidad_activa_con_su_autoridad(self):
+        from personalizador.organigrama import designar_autoridad, reestructurar_unidad
+
+        self.Departamento.objects.create(departamento_direccion=self.direccion_a, departamento_nombre="Depto", departamento_cuof="DE-1")
+        jefe = self._agente(self.direccion_a)
+        designar_autoridad(self.direccion_a, jefe, caracter="TIT", desde=date(2026, 1, 1))
+
+        resultado = reestructurar_unidad(self.direccion_a, self.direccion_b, motivo="Res. 78/2026", fecha=date(2026, 12, 1))
+
+        self.direccion_a.refresh_from_db()
+        self.assertTrue(self.direccion_a.activo)
+        self.assertEqual(self.direccion_a.designacion_vigente().designacion_agente, jefe)
+        self.assertEqual(resultado.unidades_que_siguen_activas[0][0], self.direccion_a)
+
+    def test_reestructurar_hacia_su_propia_rama_se_rechaza(self):
+        from personalizador.organigrama import reestructurar_unidad
+
+        departamento = self.Departamento.objects.create(departamento_direccion=self.direccion_a, departamento_nombre="Depto", departamento_cuof="DE-1")
+        with self.assertRaises(ValidationError):
+            reestructurar_unidad(self.direccion_a, departamento, motivo="x", fecha=date(2026, 12, 1))
+
+    def test_dar_de_baja_cierra_la_designacion_del_interino(self):
+        from personalizador.organigrama import dar_de_baja, designar_autoridad
+
+        interino = self._agente(self.gerencia)
+        designar_autoridad(self.direccion_b, interino, caracter="INT", desde=date(2026, 1, 1))
+        dar_de_baja(self.direccion_b, fecha=date(2026, 12, 1))  # su designacion temporal no bloquea
+        interino.refresh_from_db()
+        self.assertIsNone(interino.cargo_interno)
+        self.assertIsNone(self.direccion_b.designacion_vigente())
+
+    # --- vistas ---
+
+    def test_panel_con_casillas_y_botones(self):
+        agente = self._agente(self.direccion_a)
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion_a.pk]))
+        self.assertContains(respuesta, f'name="agentes" value="{agente.pk}"')
+        self.assertContains(respuesta, "Trasladar marcados")
+        self.assertContains(respuesta, "Reestructurar / fusionar")
+
+    def test_trasladar_agentes_desde_el_panel(self):
+        agente = self._agente(self.direccion_a)
+        url = reverse("personalizador:organigrama-mover-agentes", args=["direccion", self.direccion_a.pk])
+        self.assertContains(self.client.get(url, {"agentes": [agente.pk]}), agente.agente_apellidos)
+        respuesta = self.client.post(url, {"agentes": [agente.pk], "destino": f"direccion-{self.direccion_b.pk}", "motivo": ""})
+        self.assertContains(respuesta, "1 agente(s) trasladado(s) a Direccion B")
+        agente.refresh_from_db()
+        self.assertEqual(agente.oficina, self.direccion_b.oficina_principal())
+
+    def test_trasladar_sin_marcar_agentes(self):
+        url = reverse("personalizador:organigrama-mover-agentes", args=["direccion", self.direccion_a.pk])
+        respuesta = self.client.post(url, {"destino": f"direccion-{self.direccion_b.pk}", "motivo": ""})
+        self.assertContains(respuesta, "Elegí al menos un agente")
+
+    def test_reestructurar_desde_el_panel(self):
+        agente = self._agente(self.direccion_a)
+        url = reverse("personalizador:organigrama-reestructurar", args=["direccion", self.direccion_a.pk])
+        vista_previa = self.client.get(url)
+        self.assertContains(vista_previa, agente.agente_apellidos)
+        self.assertNotContains(vista_previa, f'value="direccion-{self.direccion_a.pk}"')
+        respuesta = self.client.post(url, {"destino": f"direccion-{self.direccion_b.pk}", "motivo": "Res. 79/2026", "fecha": "2026-12-01"})
+        self.assertContains(respuesta, "Direccion A absorbida por Direccion B")
+        self.assertIn(f"direccion-{self.direccion_b.pk}", respuesta["HX-Trigger"])
+        self.direccion_a.refresh_from_db()
+        self.assertFalse(self.direccion_a.activo)
+
+    def test_permisos(self):
+        self.user.user_permissions.remove(Permission.objects.get(codename="change_agente", content_type__app_label="personalizador"))
+        self.assertEqual(self.client.get(reverse("personalizador:organigrama-reestructurar", args=["direccion", self.direccion_a.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("personalizador:organigrama-mover-agentes", args=["direccion", self.direccion_a.pk])).status_code, 403)
+        self._agente(self.direccion_a)
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion_a.pk]))
+        self.assertNotContains(respuesta, 'name="agentes"')

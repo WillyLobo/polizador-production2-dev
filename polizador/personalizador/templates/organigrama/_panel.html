@@ -94,17 +94,28 @@
     </ul>
     {% else %}<p class="text-muted">Ninguno.</p>{% endif %}
 
-    <h6 class="border-bottom pb-1">Agentes activos ({{ agentes|length }})</h6>
+    <div class="d-flex align-items-center border-bottom pb-1 mb-2">
+      <h6 class="mb-0">Agentes activos ({{ agentes|length }})</h6>
+      {% if puede_mover_agentes and agentes %}
+      <button type="button" class="btn btn-sm btn-outline-primary py-0 ms-auto"
+              hx-get="{% url "personalizador:organigrama-mover-agentes" nivel unidad.pk %}" hx-include="#orgAgentes" hx-target="#orgPanel"
+              title="Trasladar a otra unidad los agentes marcados"><i class="bi bi-box-arrow-right me-1"></i>Trasladar marcados</button>
+      {% endif %}
+    </div>
     {% if agentes %}
+    {# form (sin envio propio): htmx 1.8 solo toma con hx-include los campos de un <form>. #}
+    <form id="orgAgentes" onsubmit="return false">
     <ul class="list-unstyled mb-3">
       {% for agente in agentes %}
       <li>
+        {% if puede_mover_agentes %}<input class="form-check-input me-1" type="checkbox" name="agentes" value="{{ agente.pk }}" id="orgAgente{{ agente.pk }}" aria-label="Marcar a {{ agente.agente_apellidos }}, {{ agente.agente_nombres }}">{% endif %}
         <a href="{% url "personalizador:ficha-agente" agente.pk %}">{{ agente.agente_apellidos }}, {{ agente.agente_nombres }}</a>
         {% if agente.denominacion_cargo %}<span class="text-muted">· {{ agente.denominacion_cargo }}</span>{% endif %}
         {% if agente.cargo_interno_id %}<span class="badge text-bg-light border" title="Designación temporal en {{ agente.cargo_interno }}">designado en otra unidad</span>{% endif %}
       </li>
       {% endfor %}
     </ul>
+    </form>
     {% else %}<p class="text-muted">Ninguno.</p>{% endif %}
 
     {% if designados_temporales %}
@@ -130,6 +141,9 @@
     {% endif %}
     {% if puede_mover %}
     <button type="button" class="btn btn-sm btn-outline-primary" hx-get="{% url "personalizador:organigrama-mover" nivel unidad.pk %}" hx-target="#orgPanel"><i class="bi bi-arrow-left-right me-1"></i>Cambiar dependencia</button>
+    {% endif %}
+    {% if puede_reestructurar %}
+    <button type="button" class="btn btn-sm btn-outline-primary" hx-get="{% url "personalizador:organigrama-reestructurar" nivel unidad.pk %}" hx-target="#orgPanel"><i class="bi bi-intersect me-1"></i>Reestructurar / fusionar</button>
     {% endif %}
     {% if puede_editar %}
       {% if unidad.activo %}
