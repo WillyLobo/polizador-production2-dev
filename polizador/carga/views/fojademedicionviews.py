@@ -29,7 +29,8 @@ def _foja_detalle_context(foja):
         }
         for fi in items
     ]
-    responsable_institucional = Gerencia.objects.get(gerencia_nombre="Gerencia Operativa").gerencia_autoridad_a_cargo_fk
+    # Quien estaba a cargo de la Gerencia Operativa a la fecha de la medicion.
+    responsable_institucional = Gerencia.objects.get(gerencia_nombre="Gerencia Operativa").autoridad_en(foja.foja_fecha)
     total_pct_incidencia = sum(fi.fojaitem_planitem.planitem_incidencia_pct for fi in items)
     total_pct_anterior = sum(r["pct_anterior"] for r in rows)
     total_pct_mes = sum(fi.fojaitem_pct_avance_mes for fi in items)

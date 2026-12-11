@@ -163,6 +163,11 @@ def OrganigramaView(request):
 
 # --- Vista de edicion: arbol + panel por unidad (htmx) ---
 
+def _puede_editar_estructura(user):
+	"""Si el árbol permite arrastrar unidades (cada vista igual controla su permiso)."""
+	return any(user.has_perm(f"personalizador.change_{m}") for m in ("gerencia", "direccion", "departamento"))
+
+
 def _unidad_o_404(nivel, pk):
 	from personalizador.organigrama import MODELOS_POR_NIVEL
 
@@ -251,6 +256,7 @@ def OrganigramaEditorView(request):
 	return render(request, "organigrama/editor.html", {
 		"raices": arbol_organigrama(incluir_bajas=incluir_bajas),
 		"incluir_bajas": incluir_bajas,
+		"editable": _puede_editar_estructura(request.user),
 		# JS/CSS de django-select2 para los formularios que se cargan en el panel.
 		"form_media": DesignarAutoridadForm().media,
 	})
@@ -264,6 +270,7 @@ def OrganigramaArbolView(request):
 
 	return render(request, "organigrama/_arbol.html", {
 		"raices": arbol_organigrama(incluir_bajas=request.GET.get("bajas") == "1"),
+		"editable": _puede_editar_estructura(request.user),
 	})
 
 
@@ -320,7 +327,8 @@ def OrganigramaMoverView(request, nivel, pk):
 
 	unidad = _unidad_o_404(nivel, pk)
 	_exigir(request, "change", nivel)
-	form = MoverUnidadForm(request.POST or None, opciones=padres_posibles(unidad))
+	# ?nuevo_padre=nivel-pk preselecciona el destino (al soltar una unidad sobre otra en el árbol).
+	form = MoverUnidadForm(request.POST or None, initial={"nuevo_padre": request.GET.get("nuevo_padre")}, opciones=padres_posibles(unidad))
 	if request.method == "POST" and form.is_valid():
 		try:
 			mover_unidad(unidad, form.cleaned_data["nuevo_padre"], motivo=form.cleaned_data["motivo"])
@@ -438,7 +446,8 @@ def OrganigramaMoverAgentesView(request, nivel, pk):
 	if request.method == "POST":
 		form = MoverAgentesForm(request.POST, opciones=opciones)
 	else:
-		form = MoverAgentesForm(initial={"agentes": request.GET.getlist("agentes")}, opciones=opciones)
+		# ?destino=nivel-pk preselecciona el destino (al soltar agentes sobre una unidad del árbol).
+		form = MoverAgentesForm(initial={"agentes": request.GET.getlist("agentes"), "destino": request.GET.get("destino")}, opciones=opciones)
 	if request.method == "POST" and form.is_valid():
 		destino = form.cleaned_data["destino"]
 		try:

@@ -213,9 +213,13 @@ def _certificado_detalle_context(certificado):
     direccion_certificaciones = Direccion.objects.filter(direccion_nombre="Certificaciones").first()
     departamento_certificaciones = Departamento.objects.filter(departamento_nombre="Certificados De Obras").first()
 
-    gerente_agente = gerencia_operativa.gerencia_autoridad_a_cargo_fk if gerencia_operativa else None
-    directora_agente = direccion_certificaciones.direccion_autoridad_a_cargo_fk if direccion_certificaciones else None
-    jefe_agente = departamento_certificaciones.departamento_autoridad_a_cargo_fk if departamento_certificaciones else None
+    # Firma quien estaba a cargo de cada unidad a la fecha del certificado (no quien lo esta
+    # hoy): al reimprimir un certificado viejo, salen las autoridades de ese momento.
+    fecha_firma = certificado.certificado_fecha
+    presidente_agente = presidente.autoridad_en(fecha_firma) if presidente else None
+    gerente_agente = gerencia_operativa.autoridad_en(fecha_firma) if gerencia_operativa else None
+    directora_agente = direccion_certificaciones.autoridad_en(fecha_firma) if direccion_certificaciones else None
+    jefe_agente = departamento_certificaciones.autoridad_en(fecha_firma) if departamento_certificaciones else None
 
     return {
         "obra": obra,
@@ -235,6 +239,7 @@ def _certificado_detalle_context(certificado):
         "fecha_uvi_devolucion": fecha_uvi_devolucion,
         "resumen": resumen_certificacion_mensual(certificado),
         "presidente": presidente,
+        "presidente_agente": presidente_agente,
         "hoja1_firmantes": [{"agente": gerente_agente, "cargo": "GERENTE OPERATIVO"}],
         "hoja2_firmantes": [
             {"agente": directora_agente, "cargo": "DIRECTORA DE CERTIFICACIONES"},

@@ -1,6 +1,7 @@
 <li class="org-nodo{% if not nodo.unidad.activo %} org-baja{% endif %}" data-clave="{{ nodo.clave }}" data-nivel="{{ nodo.nivel }}"
+    {% if editable and nodo.nivel != "directorio" %}data-url-mover="{% url "personalizador:organigrama-mover" nodo.nivel nodo.unidad.pk %}"{% endif %}
     data-texto="{{ nodo.unidad|lower }} {{ nodo.cuof|default:''|lower }} {{ nodo.autoridad.agente_nombreyapellido|default:''|lower }}">
-  <div class="org-fila d-flex align-items-center gap-2">
+  <div class="org-fila d-flex align-items-center gap-2"{% if editable and nodo.nivel != "directorio" and nodo.unidad.activo %} draggable="true" title="Arrastrala sobre otra unidad para cambiar su dependencia"{% endif %}>
     {% if nodo.hijos %}
       <button type="button" class="org-toggle btn btn-link btn-sm p-0" aria-expanded="true" aria-label="Expandir o contraer {{ nodo.unidad }}"><i class="bi bi-chevron-down"></i></button>
     {% else %}

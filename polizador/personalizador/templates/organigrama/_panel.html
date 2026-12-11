@@ -104,10 +104,10 @@
     </div>
     {% if agentes %}
     {# form (sin envio propio): htmx 1.8 solo toma con hx-include los campos de un <form>. #}
-    <form id="orgAgentes" onsubmit="return false">
+    <form id="orgAgentes" onsubmit="return false"{% if puede_mover_agentes %} data-url-mover="{% url "personalizador:organigrama-mover-agentes" nivel unidad.pk %}"{% endif %}>
     <ul class="list-unstyled mb-3">
       {% for agente in agentes %}
-      <li>
+      <li{% if puede_mover_agentes %} draggable="true" data-agente="{{ agente.pk }}" title="Arrastralo sobre una unidad del árbol para trasladarlo"{% endif %}>
         {% if puede_mover_agentes %}<input class="form-check-input me-1" type="checkbox" name="agentes" value="{{ agente.pk }}" id="orgAgente{{ agente.pk }}" aria-label="Marcar a {{ agente.agente_apellidos }}, {{ agente.agente_nombres }}">{% endif %}
         <a href="{% url "personalizador:ficha-agente" agente.pk %}">{{ agente.agente_apellidos }}, {{ agente.agente_nombres }}</a>
         {% if agente.denominacion_cargo %}<span class="text-muted">· {{ agente.denominacion_cargo }}</span>{% endif %}

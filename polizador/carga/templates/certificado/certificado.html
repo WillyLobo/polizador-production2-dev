@@ -53,8 +53,8 @@
     <div class="destinatario">
       <div>SEÑOR</div>
       <div>PRESIDENTE DEL I.P.D.U.V. CHACO</div>
-      {% if presidente.directorio_autoridad_a_cargo_fk %}
-      <div>{{ presidente.directorio_autoridad_a_cargo_fk.agente_nombreyapellido|upper }}</div>
+      {% if presidente_agente %}
+      <div>{{ presidente_agente.agente_nombreyapellido|upper }}</div>
       {% endif %}
       <div>SU DESPACHO:</div>
     </div>

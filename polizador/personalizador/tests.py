@@ -2006,6 +2006,31 @@ class OrganigramaAccionesTest(TestCase):
         self.departamento.refresh_from_db()
         self.assertEqual(self.departamento.departamento_gerencia, self.gerencia_b)
 
+    def test_mover_con_destino_preelegido_por_arrastre(self):
+        respuesta = self.client.get(self._url("mover", self.departamento), {"nuevo_padre": f"gerencia-{self.gerencia_b.pk}"})
+        self.assertRegex(respuesta.content.decode(), rf'<option value="gerencia-{self.gerencia_b.pk}"[^>]*selected')
+
+    def test_nodos_arrastrables_solo_si_puede_editar(self):
+        respuesta = self.client.get(reverse("personalizador:organigrama-arbol"))
+        html = respuesta.content.decode()
+        self.assertContains(respuesta, self._url("mover", self.departamento))
+        self.assertNotContains(respuesta, reverse("personalizador:organigrama-mover", args=["directorio", self.directorio.pk]))
+        self.assertEqual(html.count('draggable="true"'), 4)  # 2 gerencias, la dirección y el departamento
+
+        self.departamento.activo = False
+        self.departamento.fecha_baja = date(2026, 12, 1)
+        self.departamento.save()
+        html = self.client.get(reverse("personalizador:organigrama-arbol"), {"bajas": "1"}).content.decode()
+        self.assertEqual(html.count('draggable="true"'), 3)  # la unidad de baja no se arrastra
+
+        solo_lectura = UserModel.objects.create_user(username="org_lector", password="pass1234!")
+        solo_lectura.user_permissions.add(Permission.objects.get(codename="view_directorio", content_type__app_label="personalizador"))
+        self.client.login(username="org_lector", password="pass1234!")
+        respuesta = self.client.get(reverse("personalizador:organigrama-arbol"))
+        self.assertNotContains(respuesta, 'draggable="true"')
+        self.assertNotContains(respuesta, "data-url-mover")
+        self.assertNotContains(self.client.get(reverse("personalizador:organigrama-editar")), "Podés arrastrar")
+
     def test_baja_bloqueada_muestra_motivos_y_no_guarda(self):
         self._agente(self.departamento.oficina_principal())
         url = self._url("baja", self.departamento)
@@ -2238,6 +2263,21 @@ class OrganigramaReestructuracionPanelTest(TestCase):
         agente.refresh_from_db()
         self.assertEqual(agente.oficina, self.direccion_b.oficina_principal())
 
+    def test_trasladar_con_destino_preelegido_por_arrastre(self):
+        agentes = [self._agente(self.direccion_a), self._agente(self.direccion_a)]
+        url = reverse("personalizador:organigrama-mover-agentes", args=["direccion", self.direccion_a.pk])
+        respuesta = self.client.get(url, {"agentes": [a.pk for a in agentes], "destino": f"direccion-{self.direccion_b.pk}"})
+        html = respuesta.content.decode()
+        for agente in agentes:
+            self.assertIn(agente.agente_apellidos, html)
+        self.assertRegex(html, rf'<option value="direccion-{self.direccion_b.pk}"[^>]*selected')
+
+    def test_agentes_del_panel_arrastrables(self):
+        agente = self._agente(self.direccion_a)
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion_a.pk]))
+        self.assertContains(respuesta, f'draggable="true" data-agente="{agente.pk}"')
+        self.assertContains(respuesta, 'data-url-mover="' + reverse("personalizador:organigrama-mover-agentes", args=["direccion", self.direccion_a.pk]))
+
     def test_trasladar_sin_marcar_agentes(self):
         url = reverse("personalizador:organigrama-mover-agentes", args=["direccion", self.direccion_a.pk])
         respuesta = self.client.post(url, {"destino": f"direccion-{self.direccion_b.pk}", "motivo": ""})
@@ -2262,3 +2302,30 @@ class OrganigramaReestructuracionPanelTest(TestCase):
         self._agente(self.direccion_a)
         respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion_a.pk]))
         self.assertNotContains(respuesta, 'name="agentes"')
+
+
+class AutoridadEnFechaTest(TestCase):
+    """autoridad_en(fecha): designaciones por fecha y la regla de las importadas."""
+
+    def setUp(self):
+        from personalizador.models import Directorio, Gerencia
+
+        genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1")
+        self.agente = Agente.objects.create(agente_nombres="Ana", agente_apellidos="Gomez", sexo=genero, dni=30000001, cuil="27300000014")
+
+    def test_importada_cubre_fechas_anteriores(self):
+        from personalizador.models import DesignacionAutoridad
+
+        DesignacionAutoridad.objects.create(
+            designacion_gerencia=self.gerencia, designacion_agente=self.agente,
+            designacion_desde=date(2026, 6, 22), designacion_importada=True,
+        )
+        self.assertEqual(self.gerencia.autoridad_en(date(2020, 1, 1)), self.agente)
+
+    def test_designacion_comun_no_cubre_fechas_anteriores(self):
+        from personalizador.organigrama import designar_autoridad
+
+        designar_autoridad(self.gerencia, self.agente, caracter="TIT", desde=date(2026, 6, 22))
+        self.assertIsNone(self.gerencia.autoridad_en(date(2020, 1, 1)))

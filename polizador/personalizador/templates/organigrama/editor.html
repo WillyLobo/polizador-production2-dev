@@ -23,6 +23,9 @@
   .org-nivel-direccion { background: #2F8F72; }
   .org-nivel-departamento { background: #9C9587; }
   .org-panel { position: sticky; top: 1rem; max-height: 85vh; overflow: auto; }
+  .org-fila[draggable="true"], #orgAgentes li[draggable="true"] { cursor: grab; }
+  .org-nodo.org-arrastrando > .org-fila { opacity: .45; }
+  .org-nodo.org-destino > .org-fila { outline: 2px dashed var(--bs-primary); background: var(--bs-primary-bg-subtle); }
 </style>
 
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
@@ -56,6 +59,9 @@
           <span class="badge org-nivel org-nivel-departamento ms-2">De</span> Departamento
           <span class="ms-2"><span class="badge text-bg-light border">4 / 12</span> agentes activos en la unidad / con sus dependientes</span>
         </div>
+        {% if editable %}
+        <div class="small text-muted mb-2"><i class="bi bi-arrows-move me-1"></i>Podés arrastrar una unidad sobre otra para cambiar su dependencia, o agentes del panel sobre una unidad para trasladarlos. Siempre se pide confirmación.</div>
+        {% endif %}
         <div class="org-arbol" id="orgArbol">
           <div id="orgLista">{% include "organigrama/_arbol.html" %}</div>
           <p class="text-muted small d-none" id="orgSinResultados">No hay unidades que coincidan con la búsqueda.</p>
@@ -179,6 +185,79 @@
     document.getElementById("orgSinResultados").classList.toggle("d-none", visibles > 0);
   }
   buscar.addEventListener("input", filtrar);
+
+  // --- Arrastrar y soltar ---
+  // Soltar nunca aplica el cambio: abre en el panel el formulario de la acción con el
+  // destino ya elegido, y se confirma (o cancela) ahí. Los botones siguen funcionando.
+  var ORDEN = {directorio: 0, gerencia: 1, direccion: 2, departamento: 3};
+  var arrastre = null;  // {tipo: "unidad", li} | {tipo: "agentes", ids, url}
+
+  function limpiarArrastre() {
+    lista.querySelectorAll(".org-arrastrando, .org-destino").forEach(function (li) {
+      li.classList.remove("org-arrastrando", "org-destino");
+    });
+    arrastre = null;
+  }
+
+  function destinoValido(li) {
+    if (!arrastre || !li || li.classList.contains("org-baja")) return false;
+    if (arrastre.tipo === "agentes") return true;
+    var origen = arrastre.li;
+    if (li === origen || ORDEN[li.dataset.nivel] >= ORDEN[origen.dataset.nivel]) return false;
+    return origen.parentElement.closest(".org-nodo") !== li;  // ya depende de esa
+  }
+
+  lista.addEventListener("dragstart", function (e) {
+    var fila = e.target.closest && e.target.closest('.org-fila[draggable="true"]');
+    if (!fila) return;
+    var li = fila.closest(".org-nodo");
+    arrastre = {tipo: "unidad", li: li};
+    li.classList.add("org-arrastrando");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", li.dataset.clave);
+  });
+
+  document.getElementById("orgPanel").addEventListener("dragstart", function (e) {
+    var item = e.target.closest && e.target.closest("li[data-agente]");
+    if (!item) return;
+    var form = item.closest("#orgAgentes");
+    var marcados = Array.prototype.map.call(form.querySelectorAll('input[name="agentes"]:checked'), function (i) { return i.value; });
+    // Si el arrastrado está marcado se llevan todos los marcados; si no, solo él.
+    var ids = marcados.indexOf(item.dataset.agente) !== -1 ? marcados : [item.dataset.agente];
+    arrastre = {tipo: "agentes", ids: ids, url: form.dataset.urlMover};
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", ids.join(","));
+  });
+
+  lista.addEventListener("dragover", function (e) {
+    var fila = e.target.closest && e.target.closest(".org-fila");
+    var li = fila && fila.closest(".org-nodo");
+    lista.querySelectorAll(".org-destino").forEach(function (n) { if (n !== li) n.classList.remove("org-destino"); });
+    if (destinoValido(li)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      li.classList.add("org-destino");
+    }
+  });
+
+  lista.addEventListener("drop", function (e) {
+    var fila = e.target.closest && e.target.closest(".org-fila");
+    var li = fila && fila.closest(".org-nodo");
+    if (!destinoValido(li)) { limpiarArrastre(); return; }
+    e.preventDefault();
+    var url;
+    if (arrastre.tipo === "unidad") {
+      seleccionar(arrastre.li);
+      url = arrastre.li.dataset.urlMover + "?nuevo_padre=" + encodeURIComponent(li.dataset.clave);
+    } else {
+      url = arrastre.url + "?" + arrastre.ids.map(function (id) { return "agentes=" + encodeURIComponent(id); }).join("&")
+        + "&destino=" + encodeURIComponent(li.dataset.clave);
+    }
+    limpiarArrastre();
+    htmx.ajax("GET", url, {target: "#orgPanel"});
+  });
+
+  document.addEventListener("dragend", limpiarArrastre);
 
   // #nivel-pk en la URL vuelve a abrir esa unidad (al recargar o compartir el link).
   if (location.hash.length > 1) {

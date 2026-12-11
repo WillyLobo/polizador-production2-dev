@@ -600,10 +600,20 @@ class UnidadOrganica(models.Model):
         return self.designaciones().filter(designacion_hasta__isnull=True).first()
 
     def autoridad_en(self, fecha):
-        """Agente a cargo de la unidad en `fecha` (para firmas de documentos de esa fecha)."""
-        designacion = self.designaciones().filter(
+        """Agente a cargo de la unidad en `fecha` (para firmas de documentos de esa fecha).
+
+        Las designaciones importadas (las autoridades que ya estaban cargadas al crear el
+        registro de designaciones) tienen un "desde" aproximado: la persona ya estaba antes.
+        Por eso, para una fecha anterior a la primera designacion, si esa primera es
+        importada se la toma como vigente; asi los documentos viejos salen como siempre."""
+        designaciones = self.designaciones().select_related("designacion_agente")
+        designacion = designaciones.filter(
             Q(designacion_hasta__isnull=True) | Q(designacion_hasta__gte=fecha), designacion_desde__lte=fecha,
-        ).select_related("designacion_agente").first()
+        ).first()
+        if designacion is None:
+            primera = designaciones.order_by("designacion_desde", "pk").first()
+            if primera is not None and primera.designacion_importada and fecha < primera.designacion_desde:
+                designacion = primera
         return designacion.designacion_agente if designacion else None
 
     def sincronizar_dependientes(self):
