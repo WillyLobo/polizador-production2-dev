@@ -250,16 +250,54 @@ def OrganigramaEditorView(request):
 	OrganigramaUnidadView, donde estan las acciones."""
 	from personalizador.organigrama import arbol_organigrama
 
-	incluir_bajas = request.GET.get("bajas") == "1"
-	from personalizador.forms.organigramaforms import DesignarAutoridadForm
+	from django.utils import timezone
 
+	from personalizador.forms.organigramaforms import DesignarAutoridadForm
+	from personalizador.organigrama import inicio_registro_agentes, inicio_registro_organigrama
+
+	incluir_bajas = request.GET.get("bajas") == "1"
+	fecha, error_fecha = _fecha_organigrama(request)
+	inicio_agentes = inicio_registro_agentes()
 	return render(request, "organigrama/editor.html", {
-		"raices": arbol_organigrama(incluir_bajas=incluir_bajas),
+		"raices": arbol_organigrama(incluir_bajas=incluir_bajas, fecha=fecha),
 		"incluir_bajas": incluir_bajas,
-		"editable": _puede_editar_estructura(request.user),
+		"fecha": fecha,
+		"error_fecha": error_fecha,
+		"fecha_minima": inicio_registro_organigrama(),
+		"fecha_maxima": timezone.localdate(),
+		"agentes_aproximados": fecha is not None and inicio_agentes is not None and fecha < inicio_agentes,
+		"inicio_agentes": inicio_agentes,
+		# Una fecha pasada es solo lectura: no se arrastra ni se edita.
+		"editable": fecha is None and _puede_editar_estructura(request.user),
 		# JS/CSS de django-select2 para los formularios que se cargan en el panel.
 		"form_media": DesignarAutoridadForm().media,
 	})
+
+
+def _fecha_organigrama(request):
+	"""Fecha pasada pedida con ?fecha=AAAA-MM-DD para ver el organigrama como era ese dia.
+	Devuelve (fecha o None, error o None): hoy, una fecha futura o vacia es el organigrama
+	actual; una fecha anterior al registro de las unidades no se puede reconstruir."""
+	from datetime import date
+
+	from django.utils import timezone
+
+	from personalizador.organigrama import inicio_registro_organigrama
+
+	valor = request.GET.get("fecha")
+	if not valor:
+		return None, None
+	try:
+		fecha = date.fromisoformat(valor)
+	except ValueError:
+		return None, "La fecha no es válida."
+	if fecha >= timezone.localdate():
+		return None, None
+	inicio = inicio_registro_organigrama()
+	if inicio is None or fecha < inicio:
+		desde = f" (desde el {inicio:%d/%m/%Y})" if inicio else ""
+		return None, f"No hay registros del organigrama del {fecha:%d/%m/%Y}: se registra desde que se cargó en el sistema{desde}."
+	return fecha, None
 
 
 @login_required
@@ -268,17 +306,36 @@ def OrganigramaArbolView(request):
 	"""Solo el arbol (fragmento), para recargarlo despues de un cambio."""
 	from personalizador.organigrama import arbol_organigrama
 
+	fecha, _error = _fecha_organigrama(request)
 	return render(request, "organigrama/_arbol.html", {
-		"raices": arbol_organigrama(incluir_bajas=request.GET.get("bajas") == "1"),
-		"editable": _puede_editar_estructura(request.user),
+		"raices": arbol_organigrama(incluir_bajas=request.GET.get("bajas") == "1", fecha=fecha),
+		"fecha": fecha,
+		"editable": fecha is None and _puede_editar_estructura(request.user),
 	})
 
 
 @login_required
 @permission_required("personalizador.view_directorio", raise_exception=True)
 def OrganigramaUnidadView(request, nivel, pk):
-	"""Panel (fragmento HTML) con la ficha de una unidad del organigrama."""
-	return _render_panel(request, _unidad_o_404(nivel, pk))
+	"""Panel (fragmento HTML) con la ficha de una unidad del organigrama; con ?fecha=, como
+	era ese dia (solo lectura)."""
+	fecha, _error = _fecha_organigrama(request)
+	if fecha is None:
+		return _render_panel(request, _unidad_o_404(nivel, pk))
+
+	from personalizador.organigrama import NOMBRES_NIVEL, arbol_organigrama, buscar_nodo, inicio_registro_agentes
+
+	unidad = _unidad_o_404(nivel, pk)
+	inicio_agentes = inicio_registro_agentes()
+	return render(request, "organigrama/_panel_fecha.html", {
+		"unidad_actual": unidad,
+		"nivel": nivel,
+		"nombre_nivel": NOMBRES_NIVEL[nivel],
+		"fecha": fecha,
+		"nodo": buscar_nodo(arbol_organigrama(incluir_bajas=True, fecha=fecha), f"{nivel}-{pk}"),
+		"agentes_aproximados": inicio_agentes is not None and fecha < inicio_agentes,
+		"inicio_agentes": inicio_agentes,
+	})
 
 
 @login_required

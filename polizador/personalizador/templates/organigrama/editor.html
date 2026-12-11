@@ -31,13 +31,31 @@
 
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
   <div>
-    <h4 class="mb-1">Editar organigrama</h4>
+    <h4 class="mb-1">{% if fecha %}Organigrama al {{ fecha|date:"d/m/Y" }}{% else %}Editar organigrama{% endif %}</h4>
     <p class="text-muted small mb-0">Elegí una unidad para ver su autoridad, sus dependientes y sus agentes.</p>
   </div>
-  <div class="d-flex gap-2">
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <form method="get" class="d-flex gap-1 align-items-center" id="orgFormFecha">
+      <label class="small text-muted text-nowrap" for="orgFecha">Ver al</label>
+      <input type="date" class="form-control form-control-sm" id="orgFecha" name="fecha" style="width: 10rem"
+             value="{{ fecha|date:"Y-m-d" }}"{% if fecha_minima %} min="{{ fecha_minima|date:"Y-m-d" }}"{% endif %} max="{{ fecha_maxima|date:"Y-m-d" }}">
+      {% if incluir_bajas %}<input type="hidden" name="bajas" value="1">{% endif %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Ver</button>
+      {% if fecha %}<a class="btn btn-sm btn-outline-primary text-nowrap" href="?{% if incluir_bajas %}bajas=1{% endif %}">Volver a hoy</a>{% endif %}
+    </form>
     <a class="btn btn-sm btn-outline-secondary" href="{% url "personalizador:organigrama" %}"><i class="bi bi-diagram-3 me-1"></i>Ver diagrama</a>
   </div>
 </div>
+{% if error_fecha %}
+<div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-triangle-fill me-1"></i>{{ error_fecha }} Se muestra el organigrama actual.</div>
+{% endif %}
+{% if fecha %}
+<div class="alert alert-info py-2 small">
+  <i class="bi bi-clock-history me-1"></i>Organigrama al <strong>{{ fecha|date:"d/m/Y" }}</strong>, reconstruido desde los historiales: solo lectura.
+  La autoridad de cada unidad es la designada a esa fecha.
+  {% if agentes_aproximados %}Las cantidades de agentes son aproximadas: sus movimientos se registran desde el {{ inicio_agentes|date:"d/m/Y" }}.{% endif %}
+</div>
+{% endif %}
 
 <div class="row g-3">
   <div class="col-lg-7">

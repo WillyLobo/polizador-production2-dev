@@ -30,6 +30,8 @@ from personalizador.instrumentos import AMBIGUO, CONCEPTOS, CONCEPTOS_POR_CLAVE,
 
 logger = logging.getLogger(__name__)
 
+MOTIVO_NO_FIGURA_EN_INFORME = "No figura en el informe del IPDUV"
+
 DEFAULT_PATH = settings.BASE_DIR.parent / "env" / ".snipets" / "personal_gral.xlsx"
 
 SHEET_NAME = "PERSONAL"
@@ -413,7 +415,14 @@ class Command(BaseCommand):
                 else:
                     stats["sin_cambios"] += 1
 
-            stats["marcados_inactivos"] = Agente.objects.exclude(dni__in=dnis_en_listado).filter(activo=True).update(activo=False)
+            # Uno por uno (no .update()) para que la baja quede en el historial del agente: el
+            # organigrama a una fecha cuenta los agentes de cada unidad desde ese historial.
+            stats["marcados_inactivos"] = 0
+            for agente in Agente.objects.exclude(dni__in=dnis_en_listado).filter(activo=True):
+                agente.activo = False
+                agente._change_reason = MOTIVO_NO_FIGURA_EN_INFORME
+                agente.save(update_fields=["activo"])
+                stats["marcados_inactivos"] += 1
 
             if dry_run:
                 transaction.set_rollback(True)

@@ -210,6 +210,12 @@ class NodoOrganigrama:
     agentes: int = 0        # agentes activos con oficina habitual en la unidad
     agentes_total: int = 0  # idem, sumando todas sus dependientes
     oficinas: int = 0       # oficinas activas propias: mas de una es un duplicado a corregir
+    # Organigrama a una fecha: la designacion vigente entonces (en vez de la autoridad
+    # actual), la unidad de la que dependia y los agentes que tenia.
+    designacion: object = field(default=None, repr=False)
+    a_fecha: bool = False
+    padre: object = field(default=None, repr=False, compare=False)
+    agentes_en_fecha: list = field(default_factory=list, repr=False)
 
     @property
     def clave(self):
@@ -229,6 +235,8 @@ class NodoOrganigrama:
 
     @property
     def autoridad(self):
+        if self.a_fecha:
+            return self.designacion.designacion_agente if self.designacion else None
         return getattr(self.unidad, f"{self.nivel}_autoridad_a_cargo_fk")
 
 
@@ -258,33 +266,54 @@ def _clave_de_oficina(fila):
     return None
 
 
-def arbol_organigrama(incluir_bajas=False):
+def arbol_organigrama(incluir_bajas=False, fecha=None):
     """Directorios (raices) con sus dependientes anidados, la autoridad a cargo y la
-    cantidad de agentes activos de cada unidad. Una cantidad fija de consultas."""
+    cantidad de agentes activos de cada unidad. Una cantidad fija de consultas.
+
+    Con `fecha`, el organigrama como era ese dia (al final del dia), reconstruido desde
+    los historiales: unidades, dependencias, autoridad designada y agentes."""
     nodos = {}
     for nivel, modelo in MODELOS_POR_NIVEL.items():
-        queryset = modelo.objects.select_related(f"{nivel}_autoridad_a_cargo_fk")
-        if not incluir_bajas:
-            queryset = queryset.filter(activo=True)
-        for unidad in queryset:
-            nodos[(nivel, unidad.pk)] = NodoOrganigrama(unidad=unidad, nivel=nivel)
+        if fecha is None:
+            unidades = modelo.objects.select_related(f"{nivel}_autoridad_a_cargo_fk")
+            if not incluir_bajas:
+                unidades = unidades.filter(activo=True)
+        else:
+            unidades = [u for u in _estado_en(modelo, fecha) if incluir_bajas or u.activo]
+        for unidad in unidades:
+            nodos[(nivel, unidad.pk)] = NodoOrganigrama(unidad=unidad, nivel=nivel, a_fecha=fecha is not None)
 
+    if fecha is not None:
+        for clave, designacion in designaciones_en(fecha).items():
+            if clave in nodos:
+                nodos[clave].designacion = designacion
+
+    # Las Oficinas no cambian de unidad (su nivel mas especifico es fijo): para ubicar a
+    # los agentes de una fecha pasada alcanza con las actuales.
     oficina_a_nodo = {}
     for fila in Oficina.objects.values("id", "activo", *(f"cargo_{n}_id" for n in NIVELES_ORGANIGRAMA)):
         clave = _clave_de_oficina(fila)
         if clave in nodos:
             oficina_a_nodo[fila["id"]] = nodos[clave]
-            if fila["activo"]:
+            if fila["activo"] and fecha is None:
                 nodos[clave].oficinas += 1
 
-    for fila in Agente.objects.filter(activo=True, oficina__isnull=False).values("oficina_id").annotate(n=Count("id")):
-        nodo = oficina_a_nodo.get(fila["oficina_id"])
-        if nodo is not None:
-            nodo.agentes += fila["n"]
+    if fecha is None:
+        for fila in Agente.objects.filter(activo=True, oficina__isnull=False).values("oficina_id").annotate(n=Count("id")):
+            nodo = oficina_a_nodo.get(fila["oficina_id"])
+            if nodo is not None:
+                nodo.agentes += fila["n"]
+    else:
+        for fila in _estado_en(Agente, fecha, ["id", "activo", "oficina_id", "agente_apellidos", "agente_nombres"]):
+            nodo = oficina_a_nodo.get(fila["oficina_id"])
+            if nodo is not None and fila["activo"]:
+                nodo.agentes += 1
+                nodo.agentes_en_fecha.append((fila["id"], f"{fila['agente_apellidos']}, {fila['agente_nombres']}"))
 
     raices = []
     for (nivel, _pk), nodo in nodos.items():
         padre = nodos.get(_clave_padre(nivel, nodo.unidad))
+        nodo.padre = padre
         (padre.hijos if padre else raices).append(nodo)
 
     orden_nivel = {nivel: i for i, nivel in enumerate(NIVELES_ORGANIGRAMA)}
@@ -293,10 +322,21 @@ def arbol_organigrama(incluir_bajas=False):
         lista.sort(key=lambda n: (orden_nivel[n.nivel], str(n.unidad).lower()))
         for nodo in lista:
             ordenar_y_sumar(nodo.hijos)
+            nodo.agentes_en_fecha.sort(key=lambda a: a[1].lower())
             nodo.agentes_total = nodo.agentes + sum(h.agentes_total for h in nodo.hijos)
 
     ordenar_y_sumar(raices)
     return raices
+
+
+def buscar_nodo(raices, clave):
+    for nodo in raices:
+        if nodo.clave == clave:
+            return nodo
+        encontrado = buscar_nodo(nodo.hijos, clave)
+        if encontrado is not None:
+            return encontrado
+    return None
 
 
 def ficha_unidad(nivel, pk):
@@ -853,3 +893,104 @@ def historial_unidad(unidad):
         + _eventos_de_dependientes(unidad) + _eventos_de_agentes(unidad)
     )
     return sorted(eventos, key=lambda e: e.orden, reverse=True)
+
+
+# --- Organigrama a una fecha ---
+
+HISTORIALES = {
+    Directorio: "directorio_history", Gerencia: "gerencia_history", Direccion: "direccion_history",
+    Departamento: "departamento_history", Oficina: "cargos_history", Agente: "agente_history",
+}
+
+
+def _historico(modelo):
+    return getattr(modelo, HISTORIALES[modelo]).model
+
+
+def _fin_del_dia(fecha):
+    """Primer instante del dia siguiente a `fecha` (hora local): lo registrado antes de
+    eso es el estado al cerrar ese dia."""
+    from datetime import datetime, time
+
+    from django.utils import timezone
+
+    return timezone.make_aware(datetime.combine(fecha + timedelta(days=1), time.min))
+
+
+def _inicio_historial(modelos):
+    from django.db.models import Min
+
+    fechas = [f for f in (_historico(m).objects.aggregate(m=Min("history_date"))["m"] for m in modelos) if f]
+    return _local(min(fechas)).date() if fechas else None
+
+
+def inicio_registro_organigrama():
+    """Primer dia del que hay registro de las unidades: no se puede reconstruir antes."""
+    return _inicio_historial(MODELOS_POR_NIVEL.values())
+
+
+def inicio_registro_agentes():
+    """Antes de este dia los agentes de cada unidad son aproximados (su primer registro)."""
+    return _inicio_historial([Agente])
+
+
+def _estado_en(modelo, fecha, columnas=None):
+    """Registros de `modelo` como estaban al final de `fecha`, desde su historial: el
+    ultimo registro de cada uno hasta ese momento (salvo que lo hayan borrado).
+
+    Lo que ya existia antes de tener historial (su primer registro es una modificacion,
+    no un alta) se toma con ese primer registro, que es lo mas cercano que hay. Lo que no
+    tiene ningun registro se toma como esta hoy.
+
+    Sin `columnas` devuelve instancias del modelo; con `columnas`, dicts de .values()."""
+    historico = _historico(modelo)
+    limite = _fin_del_dia(fecha)
+    antes = historico.objects.filter(history_date__lt=limite)
+    ultimos = antes.order_by("id", "-history_date", "-history_id").distinct("id")
+    primeros = (
+        historico.objects.filter(history_date__gte=limite).exclude(id__in=antes.values("id"))
+        .order_by("id", "history_date", "history_id").distinct("id")
+    )
+    sin_historial = modelo.objects.exclude(pk__in=historico.objects.values("id"))
+    if columnas:
+        ultimos = ultimos.values(*columnas, "history_type")
+        primeros = primeros.values(*columnas, "history_type")
+        return (
+            [f for f in ultimos if f["history_type"] != "-"]
+            + [f for f in primeros if f["history_type"] == "~"]
+            + list(sin_historial.values(*columnas))
+        )
+    return (
+        [r.instance for r in ultimos if r.history_type != "-"]
+        + [r.instance for r in primeros if r.history_type == "~"]
+        + list(sin_historial)
+    )
+
+
+def elegir_designacion(designaciones, fecha):
+    """La designacion vigente en `fecha` entre las de una unidad (ordenadas por desde, pk),
+    con el mismo criterio que UnidadOrganica.autoridad_en."""
+    vigentes = [
+        d for d in designaciones
+        if d.designacion_desde <= fecha and (d.designacion_hasta is None or d.designacion_hasta >= fecha)
+    ]
+    if vigentes:
+        return vigentes[-1]
+    if designaciones and designaciones[0].designacion_importada and fecha < designaciones[0].designacion_desde:
+        return designaciones[0]
+    return None
+
+
+def designaciones_en(fecha):
+    """{(nivel, pk): designacion vigente en `fecha`} de todas las unidades."""
+    por_unidad = {}
+    for d in DesignacionAutoridad.objects.select_related(
+        "designacion_agente", "designacion_resolucion", "designacion_decreto",
+    ).order_by("designacion_desde", "pk"):
+        for nivel in NIVELES_ORGANIGRAMA:
+            pk = getattr(d, f"designacion_{nivel}_id")
+            if pk:
+                por_unidad.setdefault((nivel, pk), []).append(d)
+                break
+    vigentes = {clave: elegir_designacion(lista, fecha) for clave, lista in por_unidad.items()}
+    return {clave: d for clave, d in vigentes.items() if d is not None}

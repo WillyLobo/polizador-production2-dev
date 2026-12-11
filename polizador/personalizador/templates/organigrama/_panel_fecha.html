@@ -1,0 +1,77 @@
+{% with fecha_param=fecha|date:"Y-m-d" %}
+<div class="card border-info">
+  <div class="card-header d-flex align-items-center gap-2">
+    <span class="badge org-nivel-{{ nivel }}">{{ nombre_nivel }}</span>
+    <span class="fw-semibold">{% if nodo %}{{ nodo.unidad }}{% else %}{{ unidad_actual }}{% endif %}</span>
+    <span class="badge text-bg-info ms-auto">al {{ fecha|date:"d/m/Y" }}</span>
+  </div>
+  <div class="card-body small">
+    {% if not nodo %}
+    <p class="text-muted mb-2">Esta unidad no existía al {{ fecha|date:"d/m/Y" }}.</p>
+    {% else %}
+    {% if not nodo.unidad.activo %}
+    <div class="alert alert-secondary py-2">Estaba dada de baja{% if nodo.unidad.fecha_baja %} desde el {{ nodo.unidad.fecha_baja|date:"d/m/Y" }}{% endif %}.</div>
+    {% endif %}
+    <dl class="row mb-2">
+      <dt class="col-4">Dependía de</dt>
+      <dd class="col-8">
+        {% if nodo.padre %}
+          <a href="#{{ nodo.padre.clave }}" data-org-clave="{{ nodo.padre.clave }}"
+             hx-get="{% url "personalizador:organigrama-unidad" nodo.padre.nivel nodo.padre.unidad.pk %}?fecha={{ fecha_param }}" hx-target="#orgPanel">{{ nodo.padre.nombre_nivel }} {{ nodo.padre.unidad }}</a>
+        {% else %}—{% endif %}
+      </dd>
+      <dt class="col-4">CUOF</dt><dd class="col-8">{{ nodo.cuof|default:"—" }}</dd>
+      <dt class="col-4">UNGI</dt><dd class="col-8">{{ nodo.ungi|default:"—" }}</dd>
+    </dl>
+
+    <h6 class="border-bottom pb-1">Autoridad a cargo</h6>
+    {% with d=nodo.designacion %}
+    {% if d %}
+      <p class="mb-3">
+        <a href="{% url "personalizador:ficha-agente" d.designacion_agente.pk %}">{{ d.designacion_agente.agente_nombreyapellido }}</a>
+        <span class="badge text-bg-light border">{{ d.get_designacion_caracter_display }}</span><br>
+        <span class="text-muted">
+          {% if d.designacion_importada and fecha < d.designacion_desde %}Ya estaba a cargo al iniciar el registro de designaciones{% else %}Desde {{ d.designacion_desde|date:"d/m/Y" }}{% endif %}
+          · {% if d.instrumento %}{{ d.instrumento }}{% else %}<span class="fst-italic">sin instrumento</span>{% endif %}
+        </span>
+      </p>
+    {% else %}
+      <p class="mb-3 fst-italic text-danger-emphasis">Vacante</p>
+    {% endif %}
+    {% endwith %}
+
+    <h6 class="border-bottom pb-1">Dependientes ({{ nodo.hijos|length }})</h6>
+    {% if nodo.hijos %}
+    <ul class="list-unstyled mb-3">
+      {% for hijo in nodo.hijos %}
+      <li>
+        <span class="badge org-nivel-{{ hijo.nivel }}">{{ hijo.nombre_nivel }}</span>
+        <a href="#{{ hijo.clave }}" data-org-clave="{{ hijo.clave }}"
+           hx-get="{% url "personalizador:organigrama-unidad" hijo.nivel hijo.unidad.pk %}?fecha={{ fecha_param }}" hx-target="#orgPanel">{{ hijo.unidad }}</a>
+        {% if not hijo.unidad.activo %}<span class="badge text-bg-secondary">baja</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="text-muted">Ninguno.</p>{% endif %}
+
+    <h6 class="border-bottom pb-1">Agentes activos ({{ nodo.agentes_en_fecha|length }})</h6>
+    {% if agentes_aproximados %}
+    <p class="text-muted fst-italic mb-1">Aproximado: los movimientos de agentes se registran desde el {{ inicio_agentes|date:"d/m/Y" }}.</p>
+    {% endif %}
+    {% if nodo.agentes_en_fecha %}
+    <ul class="list-unstyled mb-3">
+      {% for pk, nombre in nodo.agentes_en_fecha %}
+      <li><a href="{% url "personalizador:ficha-agente" pk %}">{{ nombre }}</a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="text-muted">Ninguno.</p>{% endif %}
+    {% endif %}
+  </div>
+  <div class="card-footer small text-muted">
+    <i class="bi bi-clock-history me-1"></i>Vista histórica, solo lectura.
+    {% if unidad_actual %}
+    <a href="{% url "personalizador:organigrama-editar" %}#{{ nivel }}-{{ unidad_actual.pk }}">Ver la unidad hoy</a>
+    {% endif %}
+  </div>
+</div>
+{% endwith %}

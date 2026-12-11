@@ -10,7 +10,7 @@
     <span class="badge org-nivel org-nivel-{{ nodo.nivel }}" title="{{ nodo.nombre_nivel }}">{% if nodo.nivel == "directorio" %}D{% elif nodo.nivel == "gerencia" %}G{% elif nodo.nivel == "direccion" %}Di{% else %}De{% endif %}</span>
     {% if nodo.cuof or nodo.ungi %}<span class="org-codigo small text-muted text-nowrap">{% if nodo.cuof %}<span title="CUOF">{{ nodo.cuof }}</span>{% endif %}{% if nodo.ungi %}{% if nodo.cuof %} · {% endif %}<span title="UNGI">UNGI {{ nodo.ungi }}</span>{% endif %}</span>{% endif %}
     <a class="org-nombre" href="#{{ nodo.clave }}"
-       hx-get="{% url "personalizador:organigrama-unidad" nodo.nivel nodo.unidad.pk %}" hx-target="#orgPanel">{{ nodo.unidad }}</a>
+       hx-get="{% url "personalizador:organigrama-unidad" nodo.nivel nodo.unidad.pk %}{% if fecha %}?fecha={{ fecha|date:"Y-m-d" }}{% endif %}" hx-target="#orgPanel">{{ nodo.unidad }}</a>
     {% if not nodo.unidad.activo %}<span class="badge text-bg-secondary">baja</span>{% endif %}
     {% if nodo.oficinas > 1 %}<i class="bi bi-exclamation-triangle-fill text-warning" title="La unidad tiene {{ nodo.oficinas }} oficinas activas: debería tener una sola."></i>{% endif %}
     <span class="ms-auto small text-truncate text-end {% if not nodo.autoridad %}text-danger-emphasis fst-italic{% else %}text-muted{% endif %}" style="max-width: 14rem">

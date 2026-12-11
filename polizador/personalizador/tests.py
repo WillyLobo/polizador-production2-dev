@@ -1,3 +1,4 @@
+from io import StringIO
 from datetime import date
 
 from django.contrib.auth import get_user_model
@@ -2435,3 +2436,147 @@ class OrganigramaHistorialTest(TestCase):
         UserModel.objects.create_user(username="sin_permiso_hist", password="pass1234!")
         self.client.login(username="sin_permiso_hist", password="pass1234!")
         self.assertEqual(self.client.get(url).status_code, 403)
+
+
+class OrganigramaAFechaTest(TestCase):
+    """Organigrama reconstruido a una fecha pasada desde los historiales."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia
+        from personalizador.organigrama import designar_autoridad
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.dni = 32000000
+        directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia_a = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia A", gerencia_cuof="G-A")
+        self.gerencia_b = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia B", gerencia_cuof="G-B")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia_a, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.departamento = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Mesa", departamento_cuof="DE-1")
+        self.jefa = self._agente(self.direccion, "Gomez")
+        self.lopez = self._agente(self.departamento, "Lopez")
+        self.diaz = self._agente(self.departamento, "Diaz")
+        designar_autoridad(self.direccion, self.jefa, caracter="TIT", desde=date(2026, 1, 1))
+        self._fechar_historial(date(2026, 2, 1))
+
+        self.user = UserModel.objects.create_user(username="org_fecha", password="pass1234!")
+        for codename in ("view_directorio", "change_direccion", "change_departamento"):
+            self.user.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        self.client.login(username="org_fecha", password="pass1234!")
+
+    def _agente(self, unidad, apellido):
+        self.dni += 1
+        return Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos=apellido, sexo=self.genero,
+            dni=self.dni, cuil=f"27{self.dni}4", oficina=unidad.oficina_principal(),
+        )
+
+    def _fechar_historial(self, fecha):
+        """Pasa a `fecha` los registros de historial todavia sin fechar (los de hoy)."""
+        from datetime import datetime, time
+
+        from django.utils import timezone
+
+        from personalizador.organigrama import HISTORIALES, _historico
+
+        momento = timezone.make_aware(datetime.combine(fecha, time(12)))
+        for modelo in HISTORIALES:
+            _historico(modelo).objects.filter(history_date__gte=timezone.now() - timezone.timedelta(hours=1)).update(history_date=momento)
+
+    def _cambios_de_abril(self):
+        from personalizador.organigrama import crear_dependiente, designar_autoridad, mover_agentes, mover_unidad
+
+        mover_unidad(self.departamento, self.gerencia_b, motivo="Res. 1/2026")
+        mover_agentes([self.lopez], self.direccion)
+        interino = self._agente(self.gerencia_b, "Paz")
+        designar_autoridad(self.direccion, interino, caracter="INT", desde=date(2026, 4, 1))
+        nuevo = crear_dependiente(self.direccion, "departamento", nombre="Archivo", cuof="DE-2")
+        self._fechar_historial(date(2026, 4, 15))
+        return interino, nuevo
+
+    def test_estructura_autoridad_y_agentes_a_cada_fecha(self):
+        from personalizador.organigrama import arbol_organigrama, buscar_nodo
+
+        interino, nuevo = self._cambios_de_abril()
+
+        marzo = arbol_organigrama(fecha=date(2026, 3, 1))
+        departamento = buscar_nodo(marzo, f"departamento-{self.departamento.pk}")
+        direccion = buscar_nodo(marzo, f"direccion-{self.direccion.pk}")
+        self.assertEqual(departamento.padre.clave, f"direccion-{self.direccion.pk}")
+        self.assertEqual((direccion.agentes, departamento.agentes, direccion.agentes_total), (1, 2, 3))
+        self.assertEqual(direccion.autoridad, self.jefa)
+        self.assertEqual(departamento.agentes_en_fecha, [(self.diaz.pk, "Diaz, Ana"), (self.lopez.pk, "Lopez, Ana")])
+        self.assertIsNone(buscar_nodo(marzo, f"departamento-{nuevo.pk}"))
+
+        mayo = arbol_organigrama(fecha=date(2026, 5, 1))
+        departamento = buscar_nodo(mayo, f"departamento-{self.departamento.pk}")
+        direccion = buscar_nodo(mayo, f"direccion-{self.direccion.pk}")
+        self.assertEqual(departamento.padre.clave, f"gerencia-{self.gerencia_b.pk}")
+        self.assertEqual((direccion.agentes, departamento.agentes), (2, 1))
+        self.assertEqual(direccion.autoridad, interino)
+        self.assertIsNotNone(buscar_nodo(mayo, f"departamento-{nuevo.pk}"))
+
+    def test_lo_que_existia_antes_del_historial_y_lo_que_no(self):
+        from personalizador.organigrama import _estado_en, _historico
+
+        historico = _historico(Agente)
+        previo, nuevo = self._agente(self.direccion, "Previo"), self._agente(self.direccion, "Nuevo")
+        self._fechar_historial(date(2026, 6, 1))
+        historico.objects.filter(id=previo.pk).update(history_type="~")  # ya existia: su primer registro es una edicion
+        ids = {f["id"] for f in _estado_en(Agente, date(2026, 3, 1), ["id"])}
+        self.assertIn(previo.pk, ids)
+        self.assertNotIn(nuevo.pk, ids)
+
+        historico.objects.filter(id=self.diaz.pk).delete()  # sin ningun registro: se toma como esta hoy
+        self.assertIn(self.diaz.pk, {f["id"] for f in _estado_en(Agente, date(2026, 3, 1), ["id"])})
+
+    def test_designacion_importada_cubre_fechas_anteriores(self):
+        from personalizador.models import DesignacionAutoridad
+        from personalizador.organigrama import designaciones_en
+
+        DesignacionAutoridad.objects.filter(designacion_agente=self.jefa).update(designacion_desde=date(2026, 6, 1), designacion_importada=True)
+        self.assertEqual(designaciones_en(date(2026, 3, 1))[("direccion", self.direccion.pk)].designacion_agente, self.jefa)
+        self.assertEqual(self.direccion.autoridad_en(date(2026, 3, 1)), self.jefa)
+
+    def test_editor_y_panel_a_una_fecha(self):
+        _interino, nuevo = self._cambios_de_abril()
+        respuesta = self.client.get(reverse("personalizador:organigrama-editar"), {"fecha": "2026-03-01"})
+        self.assertContains(respuesta, "Organigrama al 01/03/2026")
+        self.assertNotContains(respuesta, 'draggable="true" title=')
+        url_panel = reverse("personalizador:organigrama-unidad", args=["departamento", self.departamento.pk])
+        self.assertContains(respuesta, f"{url_panel}?fecha=2026-03-01")
+
+        panel = self.client.get(url_panel, {"fecha": "2026-03-01"})
+        self.assertContains(panel, "al 01/03/2026")
+        self.assertContains(panel, "Dirección Direccion")  # dependia de la Direccion
+        self.assertContains(panel, "Lopez, Ana")
+        self.assertNotContains(panel, "Dar de baja")
+        self.assertContains(self.client.get(reverse("personalizador:organigrama-unidad", args=["departamento", nuevo.pk]), {"fecha": "2026-03-01"}), "no existía")
+
+        # Hoy (o sin fecha) es el organigrama actual, editable.
+        self.assertContains(self.client.get(reverse("personalizador:organigrama-editar"), {"fecha": "2999-01-01"}), 'draggable="true" title=')
+        self.assertContains(self.client.get(url_panel), "Gerencia B")
+
+    def test_fecha_anterior_al_registro(self):
+        respuesta = self.client.get(reverse("personalizador:organigrama-editar"), {"fecha": "2026-01-15"})
+        self.assertContains(respuesta, "No hay registros del organigrama del 15/01/2026")
+        self.assertContains(respuesta, "desde el 01/02/2026")
+        self.assertContains(respuesta, 'min="2026-02-01"')
+        self.assertContains(self.client.get(reverse("personalizador:organigrama-editar"), {"fecha": "no"}), "La fecha no es válida")
+
+    def test_registrar_cambios_sin_historial(self):
+        from django.core.management import call_command
+
+        from personalizador.organigrama import _estado_en, _historico
+
+        Agente.objects.filter(pk=self.diaz.pk).update(activo=False)  # como el viejo importar_informe_ipduv
+        call_command("registrar_cambios_sin_historial", "--dry-run", stdout=StringIO())
+        self.assertEqual(_historico(Agente).objects.filter(id=self.diaz.pk).count(), 1)
+
+        salida = StringIO()
+        call_command("registrar_cambios_sin_historial", stdout=salida)
+        self.assertIn("Se registraron 1 agente(s)", salida.getvalue())
+        ultimo = _historico(Agente).objects.filter(id=self.diaz.pk).latest("history_date")
+        self.assertFalse(ultimo.activo)
+        self.assertEqual(ultimo.history_change_reason, "Cambio hecho sin historial (registrado después)")
+        filas = {f["id"]: f for f in _estado_en(Agente, date(2026, 3, 1), ["id", "activo"])}
+        self.assertFalse(filas[self.diaz.pk]["activo"])  # fechado justo despues de su ultimo registro
