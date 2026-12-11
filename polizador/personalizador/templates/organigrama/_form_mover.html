@@ -1,0 +1,8 @@
+<p class="mb-2">
+  Hoy depende de <strong>{{ padre_actual|default:"ninguna unidad" }}</strong>.
+  {% if impacto.oficinas %}
+  Junto con ella cambian de dependencia {{ impacto.oficinas }} oficina{{ impacto.oficinas|pluralize }}
+  ({{ impacto.agentes }} agente{{ impacto.agentes|pluralize }} activo{{ impacto.agentes|pluralize }}).
+  {% endif %}
+</p>
+{% include "organigrama/_form_campos.html" %}

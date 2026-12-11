@@ -1,6 +1,10 @@
 from django.contrib.auth.decorators import login_required, permission_required
+import json
+
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404
 from django.shortcuts import render
+from django.urls import reverse
 
 from personalizador.models import Directorio, Gerencia, Direccion, Departamento
 
@@ -157,11 +161,81 @@ def OrganigramaView(request):
 	})
 
 
+# --- Vista de edicion: arbol + panel por unidad (htmx) ---
+
+def _unidad_o_404(nivel, pk):
+	from personalizador.organigrama import MODELOS_POR_NIVEL
+
+	modelo = MODELOS_POR_NIVEL.get(nivel)
+	unidad = modelo.objects.filter(pk=pk).first() if modelo else None
+	if unidad is None:
+		raise Http404("Unidad inexistente")
+	return unidad
+
+
+def _exigir(request, accion, nivel):
+	from personalizador.organigrama import MODELOS_POR_NIVEL
+
+	if not request.user.has_perm(f"personalizador.{accion}_{MODELOS_POR_NIVEL[nivel]._meta.model_name}"):
+		raise PermissionDenied
+
+
+def _niveles_que_puede_agregar(user, unidad):
+	from personalizador.organigrama import MODELOS_POR_NIVEL, niveles_inferiores
+
+	return [
+		nivel for nivel in niveles_inferiores(unidad.NIVEL)
+		if user.has_perm(f"personalizador.add_{MODELOS_POR_NIVEL[nivel]._meta.model_name}")
+	]
+
+
+def _render_panel(request, unidad, mensaje=None, cambio=False):
+	"""Panel de la unidad. Con `cambio`, avisa a la pagina (evento htmx) que recargue el arbol."""
+	from personalizador.organigrama import ficha_unidad
+
+	ficha = ficha_unidad(unidad.NIVEL, unidad.pk)
+	nivel = unidad.NIVEL
+	puede_cambiar = request.user.has_perm(f"personalizador.change_{unidad._meta.model_name}")
+	ficha.update({
+		"mensaje": mensaje,
+		"puede_editar": puede_cambiar,
+		"puede_mover": puede_cambiar and nivel != "directorio" and unidad.activo,
+		"puede_agregar": unidad.activo and bool(_niveles_que_puede_agregar(request.user, unidad)),
+	})
+	respuesta = render(request, "organigrama/_panel.html", ficha)
+	if cambio:
+		respuesta["HX-Trigger"] = json.dumps({"organigramaCambiado": {"clave": f"{nivel}-{unidad.pk}"}})
+	return respuesta
+
+
+URL_ACCION = {
+	"editar": "personalizador:organigrama-editar-datos",
+	"agregar": "personalizador:organigrama-agregar",
+	"mover": "personalizador:organigrama-mover",
+	"baja": "personalizador:organigrama-baja",
+	"reactivar": "personalizador:organigrama-reactivar",
+}
+
+
+def _render_accion(request, unidad, titulo, plantilla, contexto):
+	"""Formulario de una accion, en el lugar del panel (vuelve al panel al guardar o cancelar)."""
+	return render(request, "organigrama/_accion.html", {
+		"unidad": unidad, "nivel": unidad.NIVEL, "titulo": titulo, "plantilla": plantilla,
+		"url_accion": reverse(URL_ACCION[contexto["accion"]], args=[unidad.NIVEL, unidad.pk]),
+		**contexto,
+	})
+
+
+def _errores_de_servicio(form, error):
+	for mensaje in error.messages:
+		form.add_error(None, mensaje)
+
+
 @login_required
 @permission_required("personalizador.view_directorio", raise_exception=True)
 def OrganigramaEditorView(request):
-	"""Arbol del organigrama con un panel por unidad (cargado con htmx desde
-	OrganigramaUnidadView). Por ahora solo lectura; las acciones se suman al panel."""
+	"""Arbol del organigrama con un panel por unidad, cargado con htmx desde
+	OrganigramaUnidadView, donde estan las acciones."""
 	from personalizador.organigrama import arbol_organigrama
 
 	incluir_bajas = request.GET.get("bajas") == "1"
@@ -173,15 +247,115 @@ def OrganigramaEditorView(request):
 
 @login_required
 @permission_required("personalizador.view_directorio", raise_exception=True)
+def OrganigramaArbolView(request):
+	"""Solo el arbol (fragmento), para recargarlo despues de un cambio."""
+	from personalizador.organigrama import arbol_organigrama
+
+	return render(request, "organigrama/_arbol.html", {
+		"raices": arbol_organigrama(incluir_bajas=request.GET.get("bajas") == "1"),
+	})
+
+
+@login_required
+@permission_required("personalizador.view_directorio", raise_exception=True)
 def OrganigramaUnidadView(request, nivel, pk):
 	"""Panel (fragmento HTML) con la ficha de una unidad del organigrama."""
-	from personalizador.organigrama import ficha_unidad
+	return _render_panel(request, _unidad_o_404(nivel, pk))
 
-	try:
-		ficha = ficha_unidad(nivel, pk)
-	except LookupError:
-		raise Http404("Unidad inexistente")
-	modelo = ficha["unidad"]._meta.model_name
-	ficha["puede_editar"] = request.user.has_perm(f"personalizador.change_{modelo}")
-	ficha["url_editar"] = f"personalizador:update-{nivel}"
-	return render(request, "organigrama/_panel.html", ficha)
+
+@login_required
+def OrganigramaEditarDatosView(request, nivel, pk):
+	from personalizador.forms.organigramaforms import form_datos_unidad
+
+	unidad = _unidad_o_404(nivel, pk)
+	_exigir(request, "change", nivel)
+	Form = form_datos_unidad(nivel)
+	form = Form(request.POST or None, instance=unidad)
+	if request.method == "POST" and form.is_valid():
+		unidad = form.save(commit=False)
+		unidad._change_reason = "Edición de datos desde el organigrama"
+		unidad.save()
+		return _render_panel(request, unidad, "Datos guardados.", cambio=True)
+	return _render_accion(request, unidad, "Editar datos", "organigrama/_form_campos.html", {"form": form, "accion": "editar"})
+
+
+@login_required
+def OrganigramaAgregarView(request, nivel, pk):
+	from personalizador.forms.organigramaforms import AgregarDependienteForm
+	from personalizador.organigrama import crear_dependiente
+
+	padre = _unidad_o_404(nivel, pk)
+	permitidos = _niveles_que_puede_agregar(request.user, padre)
+	if not permitidos:
+		raise PermissionDenied
+	form = AgregarDependienteForm(request.POST or None, padre=padre, niveles_permitidos=permitidos)
+	if request.method == "POST" and form.is_valid():
+		try:
+			nueva = crear_dependiente(
+				padre, form.cleaned_data["nivel"], nombre=form.cleaned_data["nombre"],
+				cuof=form.cleaned_data["cuof"], ungi=form.cleaned_data["ungi"],
+			)
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			return _render_panel(request, nueva, f"Creada, dependiente de {padre}.", cambio=True)
+	return _render_accion(request, padre, "Agregar dependiente", "organigrama/_form_campos.html", {"form": form, "accion": "agregar"})
+
+
+@login_required
+def OrganigramaMoverView(request, nivel, pk):
+	from personalizador.forms.organigramaforms import MoverUnidadForm
+	from personalizador.organigrama import impacto_de_mover, mover_unidad, padres_posibles
+
+	unidad = _unidad_o_404(nivel, pk)
+	_exigir(request, "change", nivel)
+	form = MoverUnidadForm(request.POST or None, opciones=padres_posibles(unidad))
+	if request.method == "POST" and form.is_valid():
+		try:
+			mover_unidad(unidad, form.cleaned_data["nuevo_padre"], motivo=form.cleaned_data["motivo"])
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			return _render_panel(request, unidad, f"Ahora depende de {form.cleaned_data['nuevo_padre']}.", cambio=True)
+	return _render_accion(request, unidad, "Cambiar dependencia", "organigrama/_form_mover.html", {
+		"form": form, "accion": "mover", "impacto": impacto_de_mover(unidad), "padre_actual": unidad.unidad_padre(),
+	})
+
+
+@login_required
+def OrganigramaBajaView(request, nivel, pk):
+	from personalizador.forms.organigramaforms import BajaUnidadForm
+	from personalizador.organigrama import dar_de_baja
+
+	unidad = _unidad_o_404(nivel, pk)
+	_exigir(request, "change", nivel)
+	bloqueos = unidad.bloqueos_baja() if unidad.activo else []
+	form = BajaUnidadForm(request.POST or None)
+	if request.method == "POST" and not bloqueos and form.is_valid():
+		try:
+			dar_de_baja(unidad, fecha=form.cleaned_data["fecha"], motivo=form.cleaned_data["motivo"])
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			return _render_panel(request, unidad, "Unidad dada de baja.", cambio=True)
+	return _render_accion(request, unidad, "Dar de baja", "organigrama/_form_baja.html", {
+		"form": form, "accion": "baja", "bloqueos": bloqueos, "sin_guardar": bool(bloqueos),
+	})
+
+
+@login_required
+def OrganigramaReactivarView(request, nivel, pk):
+	from personalizador.forms.organigramaforms import MotivoForm
+	from personalizador.organigrama import reactivar
+
+	unidad = _unidad_o_404(nivel, pk)
+	_exigir(request, "change", nivel)
+	form = MotivoForm(request.POST or None)
+	if request.method == "POST" and form.is_valid():
+		try:
+			reactivar(unidad, motivo=form.cleaned_data["motivo"])
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			return _render_panel(request, unidad, "Unidad reactivada.", cambio=True)
+	return _render_accion(request, unidad, "Reactivar", "organigrama/_form_campos.html", {"form": form, "accion": "reactivar"})

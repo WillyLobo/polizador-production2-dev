@@ -1864,7 +1864,7 @@ class OrganigramaEditorTest(TestCase):
     def test_panel_con_permiso_de_edicion_muestra_el_link(self):
         self.user.user_permissions.add(Permission.objects.get(codename="change_direccion", content_type__app_label="personalizador"))
         respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion.pk]))
-        self.assertContains(respuesta, reverse("personalizador:update-direccion", args=[self.direccion.pk]))
+        self.assertContains(respuesta, reverse("personalizador:organigrama-editar-datos", args=["direccion", self.direccion.pk]))
 
     def test_panel_de_unidad_inexistente(self):
         self.assertEqual(self.client.get(reverse("personalizador:organigrama-unidad", args=["oficina", 1])).status_code, 404)
@@ -1873,3 +1873,158 @@ class OrganigramaEditorTest(TestCase):
     def test_requiere_permiso(self):
         self.user.user_permissions.clear()
         self.assertEqual(self.client.get(reverse("personalizador:organigrama-editar")).status_code, 403)
+
+
+class OrganigramaAccionesTest(TestCase):
+    """Acciones del panel del organigrama: editar datos, agregar dependiente, cambiar de
+    dependencia, dar de baja y reactivar."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia_a = Gerencia.objects.create(gerencia_directorio=self.directorio, gerencia_nombre="Gerencia A", gerencia_cuof="G-A")
+        self.gerencia_b = Gerencia.objects.create(gerencia_directorio=self.directorio, gerencia_nombre="Gerencia B", gerencia_cuof="G-B")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia_a, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.departamento = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Departamento", departamento_cuof="DE-1")
+        self.Departamento = Departamento
+
+        self.user = UserModel.objects.create_user(username="org_admin", password="pass1234!")
+        for codename in ("view_directorio", "change_direccion", "change_departamento", "add_departamento"):
+            self.user.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        self.client.login(username="org_admin", password="pass1234!")
+
+    def _agente(self, oficina):
+        return Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos="Gomez", sexo=self.genero,
+            dni=30000001, cuil="27300000014", oficina=oficina,
+        )
+
+    def _url(self, nombre, unidad):
+        return reverse(f"personalizador:organigrama-{nombre}", args=[unidad.NIVEL, unidad.pk])
+
+    # --- servicios ---
+
+    def test_crear_dependiente(self):
+        from personalizador.organigrama import crear_dependiente
+
+        nuevo = crear_dependiente(self.direccion, "departamento", nombre="Nuevo", cuof="DE-9")
+        self.assertEqual(nuevo.departamento_direccion, self.direccion)
+        self.assertEqual(nuevo.departamento_gerencia, self.gerencia_a)
+        self.assertEqual(nuevo.oficina_principal().cargo_gerencia, self.gerencia_a)
+        with self.assertRaises(ValidationError):
+            crear_dependiente(self.direccion, "gerencia", nombre="X", cuof="X")
+
+    def test_mover_departamento_directo_a_una_gerencia(self):
+        from personalizador.organigrama import mover_unidad
+
+        agente = self._agente(self.departamento.oficina_principal())
+        mover_unidad(self.departamento, self.gerencia_b, motivo="Res. 5/2026")
+
+        self.departamento.refresh_from_db()
+        self.assertIsNone(self.departamento.departamento_direccion)
+        self.assertEqual(self.departamento.departamento_gerencia, self.gerencia_b)
+        oficina = self.departamento.oficina_principal()
+        self.assertEqual((oficina.cargo_gerencia, oficina.cargo_direccion), (self.gerencia_b, None))
+        self.assertEqual(agente.oficina.pk, oficina.pk)
+        self.assertEqual(self.departamento.departamento_history.first().history_change_reason, "Res. 5/2026")
+
+    def test_mover_rechaza_mismo_padre_o_nivel_invalido(self):
+        from personalizador.organigrama import mover_unidad
+
+        with self.assertRaises(ValidationError):
+            mover_unidad(self.departamento, self.direccion)
+        with self.assertRaises(ValidationError):
+            mover_unidad(self.direccion, self.departamento)
+
+    def test_baja_y_reactivacion(self):
+        from personalizador.organigrama import dar_de_baja, reactivar
+
+        agente = self._agente(self.departamento.oficina_principal())
+        with self.assertRaises(ValidationError):
+            dar_de_baja(self.departamento, fecha=date(2026, 12, 1))
+        self.departamento.refresh_from_db()
+        self.assertTrue(self.departamento.activo)
+
+        agente.oficina = self.direccion.oficina_principal()
+        agente.save()
+        dar_de_baja(self.departamento, fecha=date(2026, 12, 1))
+        self.assertIsNone(self.departamento.oficina_principal())
+
+        reactivar(self.departamento)
+        self.departamento.refresh_from_db()
+        self.assertTrue(self.departamento.activo)
+        self.assertIsNotNone(self.departamento.oficina_principal())
+
+    def test_no_se_reactiva_bajo_un_padre_de_baja(self):
+        from personalizador.organigrama import dar_de_baja, reactivar
+
+        dar_de_baja(self.departamento, fecha=date(2026, 12, 1))
+        dar_de_baja(self.direccion, fecha=date(2026, 12, 1))
+        with self.assertRaises(ValidationError):
+            reactivar(self.departamento)
+
+    # --- vistas ---
+
+    def test_panel_muestra_acciones_segun_permisos(self):
+        respuesta = self.client.get(self._url("unidad", self.direccion))
+        for texto in ("Editar datos", "Agregar dependiente", "Cambiar dependencia", "Dar de baja"):
+            self.assertContains(respuesta, texto)
+        respuesta = self.client.get(self._url("unidad", self.gerencia_a))  # sin change_gerencia
+        self.assertNotContains(respuesta, "Editar datos")
+        self.assertNotContains(respuesta, "Cambiar dependencia")
+
+    def test_editar_datos(self):
+        url = self._url("editar-datos", self.direccion)
+        self.assertContains(self.client.get(url), 'name="direccion_nombre"')
+        respuesta = self.client.post(url, {"direccion_nombre": "Direccion Nueva", "direccion_cuof": "DI-1", "direccion_ungi": ""})
+        self.assertContains(respuesta, "Datos guardados")
+        self.assertIn("organigramaCambiado", respuesta["HX-Trigger"])
+        self.direccion.refresh_from_db()
+        self.assertEqual(self.direccion.direccion_nombre, "Direccion Nueva")
+
+    def test_editar_datos_sin_permiso(self):
+        self.assertEqual(self.client.get(self._url("editar-datos", self.gerencia_a)).status_code, 403)
+
+    def test_agregar_dependiente(self):
+        url = self._url("agregar", self.direccion)
+        respuesta = self.client.post(url, {"nivel": "departamento", "nombre": "Mesa de Entradas", "cuof": "DE-7", "ungi": ""})
+        self.assertContains(respuesta, "Creada, dependiente de Direccion")
+        self.assertTrue(self.Departamento.objects.filter(departamento_nombre="Mesa de Entradas", departamento_direccion=self.direccion).exists())
+
+    def test_agregar_solo_ofrece_niveles_permitidos(self):
+        respuesta = self.client.get(self._url("agregar", self.gerencia_a))
+        self.assertContains(respuesta, 'value="departamento"')
+        self.assertNotContains(respuesta, 'value="direccion"')  # sin add_direccion
+
+    def test_mover_desde_el_panel(self):
+        url = self._url("mover", self.departamento)
+        self.assertContains(self.client.get(url), "Hoy depende de")
+        respuesta = self.client.post(url, {"nuevo_padre": f"gerencia-{self.gerencia_b.pk}", "motivo": ""})
+        self.assertContains(respuesta, "Ahora depende de Gerencia B")
+        self.departamento.refresh_from_db()
+        self.assertEqual(self.departamento.departamento_gerencia, self.gerencia_b)
+
+    def test_baja_bloqueada_muestra_motivos_y_no_guarda(self):
+        self._agente(self.departamento.oficina_principal())
+        url = self._url("baja", self.departamento)
+        respuesta = self.client.get(url)
+        self.assertContains(respuesta, "Todavía no se puede dar de baja")
+        self.assertNotContains(respuesta, 'type="submit"')
+        self.client.post(url, {"fecha": "2026-12-01", "motivo": ""})
+        self.departamento.refresh_from_db()
+        self.assertTrue(self.departamento.activo)
+
+    def test_baja_y_reactivacion_desde_el_panel(self):
+        respuesta = self.client.post(self._url("baja", self.departamento), {"fecha": "2026-12-01", "motivo": "Res. 9/2026"})
+        self.assertContains(respuesta, "Unidad dada de baja")
+        self.assertContains(respuesta, "Reactivar")
+        respuesta = self.client.post(self._url("reactivar", self.departamento), {"motivo": ""})
+        self.assertContains(respuesta, "Unidad reactivada")
+        self.departamento.refresh_from_db()
+        self.assertTrue(self.departamento.activo)
+
+    def test_fragmento_del_arbol(self):
+        respuesta = self.client.get(reverse("personalizador:organigrama-arbol"))
+        self.assertContains(respuesta, f'data-clave="departamento-{self.departamento.pk}"')

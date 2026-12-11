@@ -56,9 +56,7 @@
           <span class="ms-2"><span class="badge text-bg-light border">4 / 12</span> agentes activos en la unidad / con sus dependientes</span>
         </div>
         <div class="org-arbol" id="orgArbol">
-          <ul>
-            {% for nodo in raices %}{% include "organigrama/_nodo.html" %}{% endfor %}
-          </ul>
+          <div id="orgLista">{% include "organigrama/_arbol.html" %}</div>
           <p class="text-muted small d-none" id="orgSinResultados">No hay unidades que coincidan con la búsqueda.</p>
         </div>
       </div>
@@ -74,12 +72,39 @@
 <script>
 (function () {
   var arbol = document.getElementById("orgArbol");
-  var nodos = Array.prototype.slice.call(arbol.querySelectorAll(".org-nodo"));
+  var lista = document.getElementById("orgLista");
+  var buscar = document.getElementById("orgBuscar");
+  var urlArbol = "{% url "personalizador:organigrama-arbol" %}";
+
+  function nodos() { return Array.prototype.slice.call(lista.querySelectorAll(".org-nodo")); }
+  function nodo(clave) { return lista.querySelector('.org-nodo[data-clave="' + clave + '"]'); }
 
   // Arranca mostrando hasta las Direcciones; los Departamentos quedan contraidos.
-  nodos.forEach(function (li) {
-    if (li.dataset.nivel === "direccion") li.classList.add("org-contraido");
-  });
+  function contraerPorDefecto(li) { if (li.dataset.nivel === "direccion") li.classList.add("org-contraido"); }
+  nodos().forEach(contraerPorDefecto);
+
+  function seleccionar(li) {
+    nodos().forEach(function (n) { n.classList.remove("org-seleccionado"); });
+    if (!li) return;
+    li.classList.add("org-seleccionado");
+    history.replaceState(null, "", location.pathname + location.search + "#" + li.dataset.clave);
+  }
+
+  function expandirAncestros(li) {
+    var padre = li.parentElement.closest(".org-nodo");
+    while (padre) {
+      padre.classList.remove("org-contraido");
+      padre = padre.parentElement.closest(".org-nodo");
+    }
+  }
+
+  function mostrar(clave) {
+    var li = nodo(clave);
+    if (!li) return;
+    expandirAncestros(li);
+    seleccionar(li);
+    li.scrollIntoView({block: "nearest"});
+  }
 
   arbol.addEventListener("click", function (e) {
     var toggle = e.target.closest(".org-toggle");
@@ -93,33 +118,36 @@
     if (nombre) seleccionar(nombre.closest(".org-nodo"));
   });
 
-  function seleccionar(li) {
-    nodos.forEach(function (n) { n.classList.remove("org-seleccionado"); });
-    li.classList.add("org-seleccionado");
-    history.replaceState(null, "", location.pathname + location.search + "#" + li.dataset.clave);
-  }
-
-  function expandirAncestros(li) {
-    var padre = li.parentElement.closest(".org-nodo");
-    while (padre) {
-      padre.classList.remove("org-contraido");
-      padre = padre.parentElement.closest(".org-nodo");
-    }
-  }
-
   // Los links del panel (dependencia, dependientes) abren otra unidad: se la marca en el árbol.
   document.getElementById("orgPanel").addEventListener("click", function (e) {
     var link = e.target.closest("[data-org-clave]");
-    if (!link) return;
-    var li = arbol.querySelector('.org-nodo[data-clave="' + link.dataset.orgClave + '"]');
-    if (li) { expandirAncestros(li); seleccionar(li); li.scrollIntoView({block: "nearest"}); }
+    if (link) mostrar(link.dataset.orgClave);
+  });
+
+  // Despues de un cambio desde el panel se recarga solo el árbol, conservando qué ramas
+  // estaban contraídas, la búsqueda y la unidad elegida.
+  document.body.addEventListener("organigramaCambiado", function (e) {
+    var contraidos = {};
+    nodos().forEach(function (li) { contraidos[li.dataset.clave] = li.classList.contains("org-contraido"); });
+    fetch(urlArbol + location.search, {headers: {"HX-Request": "true"}})
+      .then(function (r) { return r.text(); })
+      .then(function (html) {
+        lista.innerHTML = html;
+        htmx.process(lista);
+        nodos().forEach(function (li) {
+          if (li.dataset.clave in contraidos) li.classList.toggle("org-contraido", contraidos[li.dataset.clave]);
+          else contraerPorDefecto(li);
+        });
+        filtrar();
+        mostrar(e.detail.clave);
+      });
   });
 
   document.getElementById("orgExpandir").addEventListener("click", function () {
-    nodos.forEach(function (li) { li.classList.remove("org-contraido"); });
+    nodos().forEach(function (li) { li.classList.remove("org-contraido"); });
   });
   document.getElementById("orgContraer").addEventListener("click", function () {
-    nodos.forEach(function (li) { if (li.dataset.nivel !== "directorio") li.classList.add("org-contraido"); });
+    nodos().forEach(function (li) { if (li.dataset.nivel !== "directorio") li.classList.add("org-contraido"); });
   });
 
   document.getElementById("orgBajas").addEventListener("change", function () {
@@ -129,27 +157,27 @@
   });
 
   // Busqueda: muestra las unidades que coinciden y sus ancestros (expandidos).
-  document.getElementById("orgBuscar").addEventListener("input", function () {
-    var termino = this.value.trim().toLowerCase();
+  function filtrar() {
+    var termino = buscar.value.trim().toLowerCase();
     var visibles = 0;
-    nodos.slice().reverse().forEach(function (li) {
+    nodos().reverse().forEach(function (li) {
       var coincide = !termino || li.dataset.texto.indexOf(termino) !== -1;
       var hijoVisible = !!li.querySelector(":scope > ul > .org-nodo:not(.org-oculto)");
-      var mostrar = coincide || hijoVisible;
-      li.classList.toggle("org-oculto", !mostrar);
+      var visible = coincide || hijoVisible;
+      li.classList.toggle("org-oculto", !visible);
       if (termino && hijoVisible) li.classList.remove("org-contraido");
-      if (mostrar) visibles++;
+      if (visible) visibles++;
     });
     document.getElementById("orgSinResultados").classList.toggle("d-none", visibles > 0);
-  });
+  }
+  buscar.addEventListener("input", filtrar);
 
   // #nivel-pk en la URL vuelve a abrir esa unidad (al recargar o compartir el link).
   if (location.hash.length > 1) {
-    var li = arbol.querySelector('.org-nodo[data-clave="' + location.hash.slice(1) + '"]');
+    var li = nodo(location.hash.slice(1));
     if (li) {
-      expandirAncestros(li);
+      mostrar(li.dataset.clave);
       li.scrollIntoView({block: "center"});
-      seleccionar(li);
       // htmx todavia no proceso el arbol en este punto: se pide el panel directamente.
       htmx.ajax("GET", li.querySelector(".org-nombre").getAttribute("hx-get"), {target: "#orgPanel"});
     }

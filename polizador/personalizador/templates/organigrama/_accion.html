@@ -1,0 +1,17 @@
+<div class="card">
+  <div class="card-header d-flex align-items-center gap-2">
+    <span class="fw-semibold">{{ titulo }}</span>
+    <span class="text-muted small">· {{ unidad }}</span>
+  </div>
+  <form hx-post="{{ url_accion }}" hx-target="#orgPanel" class="card-body small">
+    {% csrf_token %}
+    {% include plantilla %}
+    <div class="d-flex gap-2 mt-3">
+      {% if not sin_guardar %}
+      <button type="submit" class="btn btn-sm btn-primary">{% if accion == "baja" %}Dar de baja{% elif accion == "reactivar" %}Reactivar{% elif accion == "mover" %}Cambiar dependencia{% elif accion == "agregar" %}Crear{% else %}Guardar{% endif %}</button>
+      {% endif %}
+      <button type="button" class="btn btn-sm btn-outline-secondary"
+              hx-get="{% url "personalizador:organigrama-unidad" nivel unidad.pk %}" hx-target="#orgPanel">{% if sin_guardar %}Volver{% else %}Cancelar{% endif %}</button>
+    </div>
+  </form>
+</div>

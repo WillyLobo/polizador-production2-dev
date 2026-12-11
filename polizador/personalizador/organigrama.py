@@ -333,3 +333,131 @@ def ficha_unidad(nivel, pk):
             .order_by("agente_apellidos", "agente_nombres")
         ),
     }
+
+
+# --- Cambios de estructura desde la vista de edicion ---
+
+# Campos con los que cada nivel apunta a la unidad de la que depende.
+CAMPOS_PADRE = {
+    "directorio": [],
+    "gerencia": ["gerencia_directorio"],
+    "direccion": ["direccion_directorio", "direccion_gerencia"],
+    "departamento": ["departamento_directorio", "departamento_gerencia", "departamento_direccion"],
+}
+
+
+def niveles_superiores(nivel):
+    return NIVELES_ORGANIGRAMA[:NIVELES_ORGANIGRAMA.index(nivel)]
+
+
+def niveles_inferiores(nivel):
+    return NIVELES_ORGANIGRAMA[NIVELES_ORGANIGRAMA.index(nivel) + 1:]
+
+
+def _mensajes(error):
+    return ValidationError([m for m in error.messages])
+
+
+def crear_dependiente(padre, nivel, *, nombre, cuof, ungi=""):
+    """Crea una unidad de `nivel` que depende de `padre` (con su Oficina)."""
+    if nivel not in niveles_inferiores(padre.NIVEL):
+        raise ValidationError(f"Un/a {NOMBRES_NIVEL[nivel]} no puede depender de un/a {NOMBRES_NIVEL[padre.NIVEL]}.")
+    if not padre.activo:
+        raise ValidationError(f"'{padre}' está dada de baja.")
+    unidad = MODELOS_POR_NIVEL[nivel](**{
+        f"{nivel}_nombre": nombre,
+        f"{nivel}_cuof": cuof,
+        f"{nivel}_ungi": ungi or None,
+        f"{nivel}_{padre.NIVEL}": padre,
+    })
+    try:
+        unidad.full_clean()
+    except ValidationError as e:
+        raise _mensajes(e)
+    unidad._change_reason = f"Creada como dependiente de {padre}"
+    unidad.save()
+    return unidad
+
+
+def padres_posibles(unidad):
+    """{nivel: [unidades activas]} de las que `unidad` podria pasar a depender."""
+    actual = unidad.unidad_padre()
+    opciones = {}
+    for nivel in niveles_superiores(unidad.NIVEL):
+        queryset = MODELOS_POR_NIVEL[nivel].objects.filter(activo=True).order_by(f"{nivel}_nombre")
+        if actual is not None and actual.NIVEL == nivel:
+            queryset = queryset.exclude(pk=actual.pk)
+        opciones[nivel] = list(queryset)
+    return opciones
+
+
+def impacto_de_mover(unidad):
+    """Cuantas oficinas (y agentes activos en ellas) cuelgan de `unidad`: todas cambian
+    de dependencia junto con ella."""
+    oficinas = Oficina.objects.filter(**{f"cargo_{unidad.NIVEL}": unidad})
+    agentes = Agente.objects.filter(activo=True, oficina__in=oficinas).count()
+    return {"oficinas": oficinas.count(), "agentes": agentes}
+
+
+@transaction.atomic
+def mover_unidad(unidad, nuevo_padre, *, motivo=""):
+    """Hace que `unidad` dependa de `nuevo_padre`. Las Oficinas y Departamentos que
+    cuelgan de ella se actualizan solos (UnidadOrganica.sincronizar_dependientes)."""
+    nivel = unidad.NIVEL
+    if nuevo_padre.NIVEL not in niveles_superiores(nivel):
+        raise ValidationError(f"Un/a {NOMBRES_NIVEL[nivel]} no puede depender de un/a {NOMBRES_NIVEL[nuevo_padre.NIVEL]}.")
+    if not nuevo_padre.activo:
+        raise ValidationError(f"'{nuevo_padre}' está dada de baja.")
+    actual = unidad.unidad_padre()
+    if actual is not None and actual.NIVEL == nuevo_padre.NIVEL and actual.pk == nuevo_padre.pk:
+        raise ValidationError(f"'{unidad}' ya depende de '{nuevo_padre}'.")
+    for campo in CAMPOS_PADRE[nivel]:
+        setattr(unidad, campo, None)
+    setattr(unidad, f"{nivel}_{nuevo_padre.NIVEL}", nuevo_padre)
+    try:
+        unidad.clean()
+    except ValidationError as e:
+        raise _mensajes(e)
+    unidad._change_reason = motivo or f"Pasa a depender de {nuevo_padre}"
+    unidad.save()
+    return unidad
+
+
+@transaction.atomic
+def dar_de_baja(unidad, *, fecha, motivo=""):
+    """Da de baja la unidad (y su Oficina). Falla si todavia tiene agentes activos o
+    dependientes activos."""
+    if not unidad.activo:
+        raise ValidationError(f"'{unidad}' ya está dada de baja.")
+    unidad.activo = False
+    unidad.fecha_baja = fecha
+    try:
+        unidad.clean()
+    except ValidationError as e:
+        unidad.activo, unidad.fecha_baja = True, None
+        raise _mensajes(e)
+    unidad._change_reason = motivo or "Baja de la unidad"
+    unidad.save()
+    return unidad
+
+
+@transaction.atomic
+def reactivar(unidad, *, motivo=""):
+    """Reactiva la unidad y su Oficina (si la unidad de la que depende esta activa)."""
+    if unidad.activo:
+        raise ValidationError(f"'{unidad}' ya está activa.")
+    unidad.activo = True
+    try:
+        unidad.clean()
+    except ValidationError as e:
+        unidad.activo = False
+        raise _mensajes(e)
+    unidad._change_reason = motivo or "Reactivación de la unidad"
+    unidad.save()
+    oficina = unidad.oficinas_propias().order_by("-fecha_baja", "-pk").first()
+    if oficina is not None and not oficina.activo and oficina.sucesora_id is None:
+        # Su Oficina se habia dado de baja con ella (no por una reestructuracion): vuelve.
+        oficina.activo = True
+        oficina._change_reason = unidad._change_reason
+        oficina.save()
+    return unidad

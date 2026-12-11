@@ -5,6 +5,9 @@
     {% if not unidad.activo %}<span class="badge text-bg-secondary ms-auto">Dada de baja{% if unidad.fecha_baja %} el {{ unidad.fecha_baja|date:"d/m/Y" }}{% endif %}</span>{% endif %}
   </div>
   <div class="card-body small">
+    {% if mensaje %}
+    <div class="alert alert-success py-2"><i class="bi bi-check-circle-fill me-1"></i>{{ mensaje }}</div>
+    {% endif %}
     {% if oficinas_activas|length > 1 %}
     <div class="alert alert-warning py-2">
       <i class="bi bi-exclamation-triangle-fill me-1"></i>Esta unidad tiene {{ oficinas_activas|length }} oficinas activas y debería tener una sola. Se corrige al cargar el organigrama nuevo.
@@ -103,9 +106,25 @@
     </ul>
     {% endif %}
   </div>
-  {% if puede_editar %}
-  <div class="card-footer d-flex gap-2">
-    <a class="btn btn-sm btn-outline-primary" href="{% url url_editar unidad.pk %}"><i class="bi bi-pencil me-1"></i>Editar datos</a>
+  {% if puede_editar or puede_agregar %}
+  <div class="card-footer d-flex flex-wrap gap-2">
+    {% url "personalizador:organigrama-editar-datos" nivel unidad.pk as url_editar_datos %}
+    {% if puede_editar %}
+    <button type="button" class="btn btn-sm btn-outline-primary" hx-get="{{ url_editar_datos }}" hx-target="#orgPanel"><i class="bi bi-pencil me-1"></i>Editar datos</button>
+    {% endif %}
+    {% if puede_agregar %}
+    <button type="button" class="btn btn-sm btn-outline-primary" hx-get="{% url "personalizador:organigrama-agregar" nivel unidad.pk %}" hx-target="#orgPanel"><i class="bi bi-plus-lg me-1"></i>Agregar dependiente</button>
+    {% endif %}
+    {% if puede_mover %}
+    <button type="button" class="btn btn-sm btn-outline-primary" hx-get="{% url "personalizador:organigrama-mover" nivel unidad.pk %}" hx-target="#orgPanel"><i class="bi bi-arrow-left-right me-1"></i>Cambiar dependencia</button>
+    {% endif %}
+    {% if puede_editar %}
+      {% if unidad.activo %}
+      <button type="button" class="btn btn-sm btn-outline-danger ms-auto" hx-get="{% url "personalizador:organigrama-baja" nivel unidad.pk %}" hx-target="#orgPanel"><i class="bi bi-archive me-1"></i>Dar de baja</button>
+      {% else %}
+      <button type="button" class="btn btn-sm btn-outline-success ms-auto" hx-get="{% url "personalizador:organigrama-reactivar" nivel unidad.pk %}" hx-target="#orgPanel"><i class="bi bi-arrow-counterclockwise me-1"></i>Reactivar</button>
+      {% endif %}
+    {% endif %}
   </div>
   {% endif %}
 </div>
