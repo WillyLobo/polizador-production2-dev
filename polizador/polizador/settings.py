@@ -115,7 +115,6 @@ INSTALLED_APPS = [
     "django_select2",
 	"import_export",
 	"django.forms",
-    "debug_toolbar",
     "allauth",
     "allauth.account",
     "simple_history",
@@ -496,6 +495,9 @@ if DEBUG == True:
     EMAIL_BACKEND = "anymail.backends.console.EmailBackend"
 
     if DEBUG_TOOLBAR_ENABLE:
+        # Solo en desarrollo: en produccion (sin el middleware) la app sola daba el
+        # warning debug_toolbar.W001 en cada comando.
+        INSTALLED_APPS = [*INSTALLED_APPS, "debug_toolbar"]
         MIDDLEWARE = ["debug_toolbar.middleware.DebugToolbarMiddleware"] + MIDDLEWARE
         DEBUG_TOOLBAR_PATCH_SETTINGS = False
         DEBUG_TOOLBAR_CONFIG = {

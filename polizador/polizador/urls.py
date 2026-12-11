@@ -83,11 +83,9 @@ urlpatterns = [
     path("administracion/tareas/<int:pk>/eliminar/", TodoDeleteView.as_view(), name="todo_delete"),
     path("administracion/tareas/<int:pk>/estado/", TodoStatusUpdateView.as_view(), name="todo_status_update"),
 ]
-debugpatterns = [
-    path("__debug__/", include("debug_toolbar.urls")),
-]
-
 if settings.DEBUG:
     # Cambia MEDIA_URL y MEDIA_ROOT si debug=True
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
-    urlpatterns += debugpatterns
+
+if "debug_toolbar" in settings.INSTALLED_APPS:
+    urlpatterns += [path("__debug__/", include("debug_toolbar.urls"))]
