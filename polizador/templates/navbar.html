@@ -335,6 +335,7 @@
             <li><a class="dropdown-item" href="{% url "carga:ayuda-certificados" %}"><i class="bi bi-file-earmark-text me-1"></i>Certificados de Obra</a></li>
             <li><a class="dropdown-item" href="{% url "carga:ayuda-reprogramacion" %}"><i class="bi bi-file-earmark-text me-1"></i>Reprogramación de Obra</a></li>
             <li><a class="dropdown-item" href="{% url "carga:ayuda-textos-resolucion" %}"><i class="bi bi-file-earmark-text me-1"></i>Textos de Resolución</a></li>
+            {% if perms.personalizador.view_plantillaresolucionlicencia %}<li><a class="dropdown-item" href="{% url "personalizador:ayuda-plantillas-resolucion-licencia" %}"><i class="bi bi-file-earmark-text me-1"></i>Plantillas de Resolución de Licencias</a></li>{% endif %}
           </ul>
         </li>
         {% endif %}

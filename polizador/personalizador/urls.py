@@ -23,6 +23,7 @@ from personalizador.views.plantillaresolucionlicenciaviews import *
 from personalizador.views.periodolicenciaviews import *
 from personalizador.views.organigramaviews import *
 from personalizador.views.reportesviews import *
+from personalizador.views.ayudaviews import *
 
 app_name = "personalizador"
 
@@ -181,6 +182,7 @@ ajax = [
 	path("listas/tipolicenciapermisos", PaginaListaTipoLicenciaPermisos, name="lista-tipolicenciapermisos"),
 	path("listas/plantillaresolucionlicencias", PaginaListaPlantillaResolucionLicencias, name="lista-plantillaresolucionlicencias"),
 	path("listas/periodolicencias", PaginaListaPeriodoLicencias, name="lista-periodolicencias"),
+	path("ayuda/plantillas-resolucion-licencia/", ManualPlantillasResolucionLicenciaView.as_view(), name="ayuda-plantillas-resolucion-licencia"),
 ]
 
 urlpatterns += ajax

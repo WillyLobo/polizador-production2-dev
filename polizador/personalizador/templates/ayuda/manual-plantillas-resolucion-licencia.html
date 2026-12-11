@@ -1,0 +1,338 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}<title>Manual de Usuario — Plantillas de Resolución de Licencias | Polizador</title>{% endblock title %}
+{% block content %}
+<style>
+    .hoja-resolucion { font-family: "Times New Roman", serif; font-size: 1rem; background: var(--bs-body-bg); color: var(--bs-body-color); }
+    .hoja-resolucion .parte { border-left: 6px solid; padding: .4rem .75rem; margin-bottom: .5rem; border-radius: 0 .25rem .25rem 0; }
+    .hoja-resolucion .parte-fija { border-color: var(--bs-secondary-border-subtle); background: var(--bs-secondary-bg); }
+    .hoja-resolucion .parte-plantilla { border-color: var(--bs-success); background: var(--bs-success-bg-subtle); }
+    .hoja-resolucion .etiqueta { font-family: system-ui, sans-serif; font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+    .marcador { color: var(--bs-code-color); font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+    .tecla { display: inline-block; border: 1px solid var(--bs-border-color); border-bottom-width: 3px; border-radius: .3rem; padding: 0 .45rem; font-size: .85em; background: var(--bs-tertiary-bg); color: var(--bs-body-color); font-family: system-ui, sans-serif; }
+    .paso-num { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: #e8590c; color: #fff; font-weight: 700; font-size: .85rem; margin-right: .35rem; }
+</style>
+
+<div class="container my-4" style="max-width: 980px;">
+
+    <h1 class="mb-1"><i class="bi bi-question-circle me-2"></i>Manual de Usuario</h1>
+    <p class="text-muted mb-4">Cómo crear y modificar las plantillas de texto que el sistema usa para armar las Resoluciones de Presidencia de las licencias.</p>
+
+    {# ─── Índice ─── #}
+    <div class="card mb-4">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Índice</div>
+        <div class="card-body p-2">
+            <ol class="small mb-0">
+                <li><a href="#que-es">¿Qué es una plantilla?</a></li>
+                <li><a href="#partes">Las partes de una resolución: qué se escribe y qué pone el sistema</a></li>
+                <li><a href="#paso0">Antes de empezar: el tipo de licencia tiene que pedir resolución</a></li>
+                <li><a href="#paso1">Paso 1 — Abrir la pantalla de plantillas</a></li>
+                <li><a href="#paso2">Paso 2 — Crear una plantilla nueva</a></li>
+                <li><a href="#paso3">Paso 3 — Conocer el formulario</a></li>
+                <li><a href="#paso4">Paso 4 — Escribir los Considerandos y los Artículos</a></li>
+                <li><a href="#paso5">Paso 5 — Guardar</a></li>
+                <li><a href="#errores">Si aparece un mensaje en rojo</a></li>
+                <li><a href="#uso">Cómo se usa la plantilla en cada licencia</a></li>
+                <li><a href="#modificar">Modificar o eliminar una plantilla</a></li>
+                <li><a href="#marcadores">Lista completa de marcadores</a></li>
+                <li><a href="#faq">Preguntas frecuentes</a></li>
+            </ol>
+        </div>
+    </div>
+
+    {# ─── Qué es ─── #}
+    <div class="card mb-4" id="que-es">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">¿Qué es una plantilla?</div>
+        <div class="card-body p-3">
+            <p>Cuando se carga una licencia que se aprueba por <strong>Resolución de Presidencia</strong>, el sistema arma solo el texto de la resolución. La <strong>plantilla</strong> es el <strong>texto modelo</strong> que usa para eso: lo escribís <strong>una sola vez</strong> para cada tipo de licencia (por ejemplo, "Anual") y el sistema lo reutiliza en todas las licencias de ese tipo.</p>
+            <p>En el texto modelo, los datos que cambian en cada licencia (el nombre del agente, las fechas, la cantidad de días...) no se escriben: en su lugar se pone un <strong>marcador</strong>, que es una palabra clave entre llaves, como <span class="marcador">{agente}</span> o <span class="marcador">{periodo}</span>. Cuando el sistema arma la resolución de una licencia, cambia cada marcador por el dato correspondiente.</p>
+
+            <div class="row g-2 align-items-center mb-3">
+                <div class="col-md-5">
+                    <div class="border rounded p-2 small bg-body-tertiary h-100">
+                        <div class="fw-semibold mb-1">Lo que escribís en la plantilla</div>
+                        Otórgase <span class="marcador">{al_agente}</span>, licencia <span class="marcador">{tipo}</span>, por el término de <span class="marcador">{cantidad}</span> <span class="marcador">{periodo}</span>.
+                    </div>
+                </div>
+                <div class="col-md-2 text-center fs-3 text-muted"><i class="bi bi-arrow-right d-none d-md-inline"></i><i class="bi bi-arrow-down d-md-none"></i></div>
+                <div class="col-md-5">
+                    <div class="border border-success-subtle rounded p-2 small h-100 bg-success-subtle text-body">
+                        <div class="fw-semibold mb-1">Lo que sale en la resolución</div>
+                        Otórgase al agente Sr. Juan Perez – D.N.I. Nº30.111.222, licencia Anual, por el término de 10 días corridos desde el 01/03/2026 hasta el 10/03/2026 inclusive.
+                    </div>
+                </div>
+            </div>
+
+            <div class="alert alert-info small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                La plantilla es <strong>opcional</strong>. Si un tipo de licencia no tiene plantilla, el sistema usa un <strong>texto automático</strong> propio. La plantilla sirve para que la resolución diga exactamente lo que Recursos Humanos quiere.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Partes ─── #}
+    <div class="card mb-4" id="partes">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Las partes de una resolución: qué se escribe y qué pone el sistema</div>
+        <div class="card-body p-3">
+            <p>No hace falta escribir la resolución entera. Algunas partes las pone siempre el sistema (en <strong>gris</strong>) y vos escribís solamente las partes en <strong>verde</strong>:</p>
+
+            <div class="hoja-resolucion border rounded p-3 mb-3">
+                <div class="parte parte-fija">
+                    <div class="etiqueta text-secondary">Fijo — lo pone el sistema</div>
+                    <strong>VISTO:</strong> La Actuación Electrónica Nº E10-2026-123-AE; y
+                </div>
+                <div class="parte parte-plantilla">
+                    <div class="etiqueta text-success-emphasis">Lo escribís en la plantilla — "Considerandos"</div>
+                    <strong>CONSIDERANDO:</strong><br>
+                    Que por la misma el agente Sr. Juan Perez..., solicita licencia...;<br>
+                    Que la Dirección de Recursos Humanos informa...;<br>
+                    Que el suscripto se encuentra facultado para el dictado del presente acto;
+                </div>
+                <div class="parte parte-fija">
+                    <div class="etiqueta text-secondary">Fijo — lo pone el sistema</div>
+                    {{ considerando_cierre }}<br>
+                    <div class="text-center mt-1"><strong>EL PRESIDENTE DEL INSTITUTO PROVINCIAL DE DESARROLLO URBANO Y VIVIENDA<br>RESUELVE:</strong></div>
+                </div>
+                <div class="parte parte-plantilla">
+                    <div class="etiqueta text-success-emphasis">Lo escribís en la plantilla — "Artículos" (menos el número "Artículo 1º:", que lo pone el sistema)</div>
+                    <strong>Artículo 1º:</strong> Otórgase al agente Sr. Juan Perez..., licencia...<br>
+                    <strong>Artículo 2º:</strong> Por la Dirección de Recursos Humanos, tómese conocimiento...
+                </div>
+                <div class="parte parte-fija mb-0">
+                    <div class="etiqueta text-secondary">Fijo — lo pone el sistema (siempre es el último artículo)</div>
+                    <strong>Artículo 3º:</strong> {{ articulo_cierre }}
+                </div>
+            </div>
+
+            <div class="alert alert-warning small mb-0">
+                <i class="bi bi-exclamation-triangle me-1"></i>
+                Como el sistema agrega las partes en gris, <strong>no las escribas</strong> en la plantilla: si escribís "{{ considerando_cierre }}" o "{{ articulo_cierre }}", van a salir repetidas en el documento. Tampoco escribas "Artículo 1º:", "Artículo 2º:"...: el sistema numera los artículos solo.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Paso 0 ─── #}
+    <div class="card mb-4" id="paso0">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Antes de empezar: el tipo de licencia tiene que pedir resolución</div>
+        <div class="card-body p-3">
+            <p>Solo se pueden crear plantillas para los tipos de licencia que se aprueban por Resolución de Presidencia. Si el tipo que buscás no aparece al crear la plantilla, primero hay que marcarlo:</p>
+            <ol>
+                <li>Entrá al menú <strong>RRHH → Tipos de Licencias/Permisos</strong> y hacé clic en el lápiz <i class="bi bi-pencil-square text-primary"></i> del tipo que querés.</li>
+                <li><span class="paso-num">1</span>Tildá la casilla <strong>"Requiere Resolución de Presidencia"</strong>.</li>
+                <li><span class="paso-num">2</span>Hacé clic en <strong>Guardar</strong>, abajo a la derecha.</li>
+            </ol>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/02-tipo.png' %}" class="img-fluid border rounded" alt="Formulario del tipo de licencia Anual con la casilla Requiere Resolución de Presidencia marcada y el botón Guardar señalado">
+        </div>
+    </div>
+
+    {# ─── Paso 1 ─── #}
+    <div class="card mb-4" id="paso1">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Paso 1 — Abrir la pantalla de plantillas</div>
+        <div class="card-body p-3">
+            <p><span class="paso-num">1</span>En la barra de arriba, hacé clic en <strong>RRHH</strong> para desplegar el menú.<br>
+            <span class="paso-num">2</span>En la parte de <strong>LISTADOS</strong>, hacé clic en <strong>"Plantillas de Resolución de Licencia"</strong>.</p>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/01-menu.png' %}" class="img-fluid border rounded" alt="Menú RRHH desplegado con la opción Plantillas de Resolución de Licencia señalada">
+        </div>
+    </div>
+
+    {# ─── Paso 2 ─── #}
+    <div class="card mb-4" id="paso2">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Paso 2 — Crear una plantilla nueva</div>
+        <div class="card-body p-3">
+            <p>La pantalla tiene dos partes. Arriba está la lista de plantillas ya creadas (al principio está vacía). Abajo, el recuadro <strong>"Tipos que requieren resolución y usan el texto automático"</strong> muestra los tipos que todavía no tienen plantilla.</p>
+            <p>Para crear una plantilla hay dos caminos; los dos llevan al mismo formulario:</p>
+            <ul>
+                <li><span class="paso-num">A</span>El botón <strong>"Nueva"</strong>, arriba a la derecha. Después vas a tener que elegir el tipo de licencia.</li>
+                <li><span class="paso-num">B</span>El enlace <strong>"crear plantilla"</strong> al lado de un tipo. Es más cómodo: el tipo ya viene elegido.</li>
+            </ul>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/03-lista-vacia.png' %}" class="img-fluid border rounded" alt="Lista de plantillas vacía, con el botón Nueva y el enlace crear plantilla señalados">
+        </div>
+    </div>
+
+    {# ─── Paso 3 ─── #}
+    <div class="card mb-4" id="paso3">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Paso 3 — Conocer el formulario</div>
+        <div class="card-body p-3">
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/04-form-partes.png' %}" class="img-fluid border rounded mb-3" alt="Formulario de nueva plantilla con sus cinco partes numeradas">
+            <dl class="mb-3">
+                <dt><span class="paso-num">1</span>Tipo de Licencia/Permiso</dt>
+                <dd class="ms-4">El tipo de licencia al que corresponde la plantilla. Cada tipo puede tener <strong>una sola</strong> plantilla.</dd>
+                <dt><span class="paso-num">2</span>Considerandos</dt>
+                <dd class="ms-4">Los párrafos que empiezan con "Que...". Debajo del recuadro aparece en gris "{{ considerando_cierre }} <em>(fijo)</em>", para recordarte que esa frase la agrega el sistema.</dd>
+                <dt><span class="paso-num">3</span>Artículos</dt>
+                <dd class="ms-4">Los artículos de la resolución, sin el último. Debajo aparece en gris el último artículo, que agrega el sistema.</dd>
+                <dt><span class="paso-num">4</span>Marcadores disponibles</dt>
+                <dd class="ms-4">La lista de los marcadores que podés usar, con lo que significa cada uno y un ejemplo de cómo queda.</dd>
+                <dt><span class="paso-num">5</span>Guardar</dt>
+                <dd class="ms-4 mb-0">Guarda la plantilla. El botón <strong>"Volver"</strong> sale sin guardar.</dd>
+            </dl>
+            <div class="alert alert-info small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                Cuando el formulario está vacío, los recuadros muestran un texto en gris que empieza con <strong>"Ej.:"</strong>. Es solo un <strong>ejemplo</strong>: desaparece apenas empezás a escribir y <strong>no se guarda</strong>. Si querés usarlo como punto de partida, tenés que escribirlo vos.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Paso 4 ─── #}
+    <div class="card mb-4" id="paso4">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Paso 4 — Escribir los Considerandos y los Artículos</div>
+        <div class="card-body p-3">
+            <h6 class="fw-semibold">Regla 1: un párrafo por bloque, separados por una línea en blanco</h6>
+            <p>Cada considerando y cada artículo es un <strong>bloque</strong> de texto. Para separar un bloque del siguiente, dejá una <strong>línea vacía</strong> en el medio: al terminar un párrafo, presioná <span class="tecla">Enter</span> <strong>dos veces</strong> y empezá el siguiente.</p>
+            <div class="row g-2 mb-3 small">
+                <div class="col-md-6">
+                    <div class="border border-success rounded p-2 h-100">
+                        <div class="text-success fw-semibold mb-1"><i class="bi bi-check-circle me-1"></i>Bien: 2 considerandos</div>
+                        <div class="font-monospace bg-body-tertiary p-2 rounded">Que por la misma {agente}, solicita...;<br><br>Que el suscripto se encuentra facultado...;</div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="border border-danger rounded p-2 h-100">
+                        <div class="text-danger fw-semibold mb-1"><i class="bi bi-x-circle me-1"></i>Mal: sale como 1 solo considerando</div>
+                        <div class="font-monospace bg-body-tertiary p-2 rounded">Que por la misma {agente}, solicita...;<br>Que el suscripto se encuentra facultado...;</div>
+                    </div>
+                </div>
+            </div>
+
+            <h6 class="fw-semibold">Regla 2: los datos de la licencia van con marcadores</h6>
+            <p>Donde tenga que ir un dato de la licencia, escribí el marcador <strong>con las llaves y tal cual aparece en la lista</strong>: en minúsculas, sin tildes y con el guion bajo donde lo tiene (por ejemplo <span class="marcador">{al_agente}</span> o <span class="marcador">{articulo_ley}</span>).</p>
+            <div class="alert alert-light border small">
+                <i class="bi bi-lightbulb me-1 text-warning"></i>
+                <strong>Consejo:</strong> para no equivocarte, copiá el marcador de la lista de la derecha. Seleccionalo con el mouse, presioná <span class="tecla">Ctrl</span> + <span class="tecla">C</span>, hacé clic en el lugar del texto donde va y presioná <span class="tecla">Ctrl</span> + <span class="tecla">V</span>. Así también evitás tener que buscar las llaves <strong>{ }</strong> en el teclado.
+            </div>
+            <p>Los marcadores que más se usan:</p>
+            <ul>
+                <li><span class="marcador">{agente}</span> — "el agente Sr. Juan Perez – D.N.I. Nº30.111.222" (o "la agente..." si es mujer). Va bien después de "por la misma".</li>
+                <li><span class="marcador">{al_agente}</span> — lo mismo, pero empieza con "al" / "a la". Va bien después de "Otórgase".</li>
+                <li><span class="marcador">{el_la}</span> — "el" o "la" según el agente, para frases como "<span class="marcador">{el_la}</span> agente reúne los requisitos".</li>
+                <li><span class="marcador">{cantidad}</span> y <span class="marcador">{periodo}</span> — "10 días corridos" y "desde el 01/03/2026 hasta el 10/03/2026 inclusive".</li>
+                <li><span class="marcador">{tipo}</span>, <span class="marcador">{articulo_ley}</span> y <span class="marcador">{remuneracion}</span> — el nombre del tipo, el artículo de la Ley 645-A y si es con o sin goce de haberes.</li>
+            </ul>
+            <p>La <a href="#marcadores">lista completa</a> está al final de este manual.</p>
+
+            <h6 class="fw-semibold">Regla 3: no escribir las partes fijas ni los números de artículo</h6>
+            <p>Escribí solo el texto de cada artículo, <strong>sin</strong> "Artículo 1º:" adelante. Y no escribas "{{ considerando_cierre }}" ni "{{ articulo_cierre }}" (ver <a href="#partes">las partes de una resolución</a>).</p>
+
+            <h6 class="fw-semibold">Así queda un formulario completo</h6>
+            <p>Este es un ejemplo para la licencia Anual, con 3 considerandos y 2 artículos (el artículo 3º lo agrega el sistema):</p>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/05-form-lleno.png' %}" class="img-fluid border rounded" alt="Formulario de plantilla completo para la licencia Anual, con tres considerandos y dos artículos que usan marcadores">
+        </div>
+    </div>
+
+    {# ─── Paso 5 ─── #}
+    <div class="card mb-4" id="paso5">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Paso 5 — Guardar</div>
+        <div class="card-body p-3">
+            <p>Hacé clic en <strong>Guardar</strong>, abajo a la derecha. Si todo está bien, volvés a la lista y la plantilla aparece en ella. Desde ahí la podés:</p>
+            <ul>
+                <li><span class="paso-num">1</span><strong>Modificar</strong>, con el lápiz <i class="bi bi-pencil-square text-primary"></i>.</li>
+                <li><span class="paso-num">2</span><strong>Eliminar</strong>, con el tacho <i class="bi bi-trash text-primary"></i>.</li>
+            </ul>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/06-lista-con-plantilla.png' %}" class="img-fluid border rounded" alt="Lista de plantillas con la plantilla de licencia Anual y los íconos de modificar y eliminar señalados">
+        </div>
+    </div>
+
+    {# ─── Errores ─── #}
+    <div class="card mb-4" id="errores">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Si aparece un mensaje en rojo</div>
+        <div class="card-body p-3">
+            <p>Si al guardar la pantalla no cambia y aparece un mensaje en rojo, la plantilla <strong>no se guardó</strong>. Lo más común es un marcador mal escrito. En este ejemplo se escribió <span class="marcador">{apellido}</span>, que no existe:</p>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/07-error.png' %}" class="img-fluid border rounded mb-3" alt="Formulario con el mensaje de error Marcadores inexistentes: {apellido}">
+            <p class="mb-2">Para corregirlo:</p>
+            <ol class="mb-3">
+                <li>Fijate qué marcador indica el mensaje ("Marcadores inexistentes: ...").</li>
+                <li>Buscalo en el texto y cambialo por uno de la lista (en este caso, <span class="marcador">{agente}</span> o <span class="marcador">{nombre}</span>). Revisá que no tenga tildes, mayúsculas ni espacios de más.</li>
+                <li>Hacé clic en <strong>Guardar</strong> de nuevo.</li>
+            </ol>
+            <div class="alert alert-info small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                Otros mensajes posibles: <strong>"Este campo es obligatorio"</strong> (quedó vacío el tipo, los considerandos o los artículos) y un aviso de que <strong>ya existe</strong> una plantilla para ese tipo de licencia. En ese caso, no crees otra: modificá la que ya está en la lista.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Uso ─── #}
+    <div class="card mb-4" id="uso">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Cómo se usa la plantilla en cada licencia</div>
+        <div class="card-body p-3">
+            <p>No hay que hacer nada más: desde que guardás la plantilla, las licencias de ese tipo la usan. En la pantalla de una licencia, el recuadro <strong>"Resolución de Presidencia"</strong> tiene dos botones:</p>
+            <ul>
+                <li><strong>Descargar .docx</strong>: descarga la resolución lista, con los marcadores ya reemplazados por los datos de la licencia.</li>
+                <li><span class="paso-num">1</span><strong>Editar texto</strong>: muestra el texto para revisarlo antes de descargarlo.</li>
+            </ul>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/08-licencia-ver.png' %}" class="img-fluid border rounded mb-3" alt="Pantalla de una licencia con el recuadro Resolución de Presidencia y el botón Editar texto señalado">
+
+            <p>En <strong>Editar texto</strong> el texto ya viene completo con los datos del agente. Arriba, una nota (recuadrada en la imagen) indica de dónde salió: <em>"Texto precargado desde la plantilla del tipo de licencia"</em>.</p>
+            <img src="{% static 'personalizador/img/ayuda/plantillas-licencia/09-licencia-texto.png' %}" class="img-fluid border rounded mb-3" alt="Pantalla Editar texto de una licencia con los considerandos y artículos ya completos a partir de la plantilla">
+
+            <p class="mb-0">Si una licencia en particular necesita algo distinto, el texto se puede corregir ahí mismo: cambiar un párrafo, <strong>Agregar considerando</strong>, <strong>Agregar artículo</strong> o tildar <strong>Quitar</strong>. Esos cambios valen <strong>solo para esa licencia</strong>: la plantilla no cambia.</p>
+        </div>
+    </div>
+
+    {# ─── Modificar ─── #}
+    <div class="card mb-4" id="modificar">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Modificar o eliminar una plantilla</div>
+        <div class="card-body p-3">
+            <p><strong>Para modificarla</strong>, hacé clic en el lápiz <i class="bi bi-pencil-square text-primary"></i> en la lista, cambiá el texto y hacé clic en <strong>Guardar</strong>. El cambio se aplica así:</p>
+            <ul>
+                <li>Las licencias cuyo texto <strong>nunca se editó</strong> toman el texto nuevo automáticamente.</li>
+                <li>Las licencias a las que alguien ya les <strong>corrigió el texto</strong> a mano conservan su texto. Si querés que tomen la plantilla nueva, entrá a <strong>Editar texto</strong> en esa licencia y hacé clic en <strong>"Restablecer desde plantilla"</strong> (abajo a la derecha). Ojo: eso borra las correcciones hechas a mano en esa licencia.</li>
+            </ul>
+            <p class="mb-0"><strong>Para eliminarla</strong>, hacé clic en el tacho <i class="bi bi-trash text-primary"></i> y confirmá. Las licencias de ese tipo vuelven a usar el texto automático del sistema. Las licencias que ya tenían el texto corregido a mano lo conservan.</p>
+        </div>
+    </div>
+
+    {# ─── Marcadores ─── #}
+    <div class="card mb-4" id="marcadores">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Lista completa de marcadores</div>
+        <div class="card-body p-2">
+            <p class="small text-muted mb-2">Es la misma lista que aparece a la derecha del formulario de la plantilla. Los ejemplos son de un agente ficticio.</p>
+            <table class="table table-sm small mb-0">
+                <thead><tr><th>Marcador</th><th>Qué pone</th><th>Ejemplo</th></tr></thead>
+                <tbody>
+                {% for marcador, desc, ejemplo in marcadores %}
+                    <tr>
+                        <td class="text-nowrap"><span class="marcador">{{ marcador }}</span></td>
+                        <td>{{ desc }}</td>
+                        <td class="text-muted">{{ ejemplo }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {# ─── FAQ ─── #}
+    <div class="card mb-4" id="faq">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Preguntas frecuentes</div>
+        <div class="card-body p-3">
+            <dl class="mb-0">
+                <dt>No encuentro el tipo de licencia en la lista del formulario.</dt>
+                <dd class="mb-3">La lista muestra solo los tipos que tienen tildado "Requiere Resolución de Presidencia". Marcalo primero (ver <a href="#paso0">Antes de empezar</a>). Si el tipo tampoco aparece en "Tipos que requieren resolución y usan el texto automático", es porque ya tiene una plantilla: buscala en la lista de arriba.</dd>
+
+                <dt>En la resolución aparece una palabra entre llaves, por ejemplo "{tipo}".</dt>
+                <dd class="mb-3">No debería pasar, porque el sistema no deja guardar marcadores que no existen. Si lo ves, avisá al área de sistemas indicando el tipo de licencia.</dd>
+
+                <dt>En el documento dos considerandos salieron pegados en un solo párrafo.</dt>
+                <dd class="mb-3">Falta la línea en blanco entre los dos. Modificá la plantilla y presioná <span class="tecla">Enter</span> dos veces entre un párrafo y el otro. Si la licencia ya tenía el texto corregido a mano, después usá "Restablecer desde plantilla" en esa licencia.</dd>
+
+                <dt>"Por ello;" o "{{ articulo_cierre }}" salen dos veces.</dt>
+                <dd class="mb-3">Están escritos en la plantilla y además los agrega el sistema. Borralos de la plantilla.</dd>
+
+                <dt>Los artículos salen con el número repetido, por ejemplo "Artículo 1º: Artículo 1º: Otórgase...".</dt>
+                <dd class="mb-3">En la plantilla se escribió el número del artículo. Borrá "Artículo 1º:" (y los demás) del principio de cada bloque: el sistema numera solo.</dd>
+
+                <dt>Cambié la plantilla pero una licencia sigue mostrando el texto viejo.</dt>
+                <dd class="mb-3">A esa licencia ya le habían corregido el texto a mano, y esas correcciones se respetan. Usá "Restablecer desde plantilla" en la pantalla Editar texto de esa licencia (ver <a href="#modificar">Modificar o eliminar una plantilla</a>).</dd>
+
+                <dt>¿Puedo usar negrita o cursiva en la plantilla?</dt>
+                <dd class="mb-3">No: la plantilla es solo texto. El formato (tipo de letra, sangrías, negrita de "Artículo 1º:") lo pone el sistema al generar el documento. Si hace falta un ajuste puntual, hacelo en el .docx descargado.</dd>
+
+                <dt>¿Qué pasa si escribo mal algo que no es un marcador?</dt>
+                <dd class="mb-0">El sistema copia el texto tal cual lo escribiste, con sus errores de tipeo. Revisá la ortografía antes de guardar: el texto de la plantilla se repite en todas las resoluciones de ese tipo.</dd>
+            </dl>
+        </div>
+    </div>
+
+</div>
+{% endblock content %}
