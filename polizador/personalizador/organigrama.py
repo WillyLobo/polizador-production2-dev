@@ -994,3 +994,48 @@ def designaciones_en(fecha):
                 break
     vigentes = {clave: elegir_designacion(lista, fecha) for clave, lista in por_unidad.items()}
     return {clave: d for clave, d in vigentes.items() if d is not None}
+
+
+# --- Unidades vacantes ---
+
+@dataclass
+class Vacante:
+    nodo: NodoOrganigrama
+    ultima: object = None   # ultima designacion que tuvo (ya cerrada), si hubo
+    desde: object = None    # dia desde el que esta vacante, si se sabe
+
+
+def vacantes(fecha=None):
+    """Unidades activas sin autoridad designada (hoy, o a `fecha`), en el orden del arbol,
+    con la ultima designacion que tuvieron y desde cuando estan vacantes."""
+    from django.utils import timezone
+
+    dia = fecha or timezone.localdate()
+    por_unidad = {}
+    for d in DesignacionAutoridad.objects.select_related("designacion_agente").order_by("designacion_desde", "pk"):
+        for nivel in NIVELES_ORGANIGRAMA:
+            pk = getattr(d, f"designacion_{nivel}_id")
+            if pk:
+                por_unidad.setdefault((nivel, pk), []).append(d)
+                break
+
+    resultado = []
+
+    def recorrer(nodos):
+        for nodo in nodos:
+            designaciones = por_unidad.get((nodo.nivel, nodo.unidad.pk), [])
+            if fecha is None:
+                vacante = not any(d.designacion_hasta is None for d in designaciones)
+            else:
+                vacante = nodo.designacion is None
+            if vacante:
+                anteriores = [d for d in designaciones if d.designacion_desde <= dia and d.designacion_hasta and d.designacion_hasta < dia]
+                ultima = anteriores[-1] if anteriores else None
+                resultado.append(Vacante(
+                    nodo=nodo, ultima=ultima,
+                    desde=ultima.designacion_hasta + timedelta(days=1) if ultima else None,
+                ))
+            recorrer(nodo.hijos)
+
+    recorrer(arbol_organigrama(fecha=fecha))
+    return resultado

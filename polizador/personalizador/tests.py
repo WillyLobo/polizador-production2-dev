@@ -2580,3 +2580,77 @@ class OrganigramaAFechaTest(TestCase):
         self.assertEqual(ultimo.history_change_reason, "Cambio hecho sin historial (registrado después)")
         filas = {f["id"]: f for f in _estado_en(Agente, date(2026, 3, 1), ["id", "activo"])}
         self.assertFalse(filas[self.diaz.pk]["activo"])  # fechado justo despues de su ultimo registro
+
+
+class OrganigramaVacantesTest(TestCase):
+    """Listado de unidades activas sin autoridad designada."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia
+        from personalizador.organigrama import cerrar_designacion_vigente, designar_autoridad
+
+        genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=self.directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.sin_designar = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Nunca Designado", departamento_cuof="DE-1")
+        self.cesado = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Con Cese", departamento_cuof="DE-2")
+        self.cerrado = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Cerrado", departamento_cuof="DE-3")
+        self.cerrado.activo = False
+        self.cerrado.save()
+
+        def agente(dni, apellido, unidad):
+            return Agente.objects.create(
+                agente_nombres="Ana", agente_apellidos=apellido, sexo=genero,
+                dni=dni, cuil=f"27{dni}4", oficina=unidad.oficina_principal(),
+            )
+        for unidad, dni in ((self.directorio, 33000001), (self.gerencia, 33000002), (self.direccion, 33000003)):
+            designar_autoridad(unidad, agente(dni, f"Jefe {dni}", unidad), caracter="TIT", desde=date(2026, 3, 1))
+        self.jefe_cesado = agente(33000004, "Cesado", self.cesado)
+        designar_autoridad(self.cesado, self.jefe_cesado, caracter="INT", desde=date(2026, 1, 1))
+        cerrar_designacion_vigente(self.cesado, fecha=date(2026, 6, 30), motivo="Renuncia")
+        OrganigramaAFechaTest._fechar_historial(self, date(2026, 1, 1))  # la estructura ya existia en enero
+
+        self.user = UserModel.objects.create_user(username="org_vacantes", password="pass1234!")
+        for codename in ("view_directorio", "add_designacionautoridad"):
+            self.user.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        self.client.login(username="org_vacantes", password="pass1234!")
+        self.url = reverse("personalizador:organigrama-vacantes")
+
+    def test_vacantes_hoy(self):
+        from personalizador.organigrama import vacantes
+
+        lista = vacantes()
+        self.assertEqual([v.nodo.unidad.pk for v in lista], [self.cesado.pk, self.sin_designar.pk])  # orden del arbol (por nombre)
+        cesado, sin_designar = lista
+        self.assertEqual((cesado.ultima.designacion_agente, cesado.desde), (self.jefe_cesado, date(2026, 7, 1)))
+        self.assertEqual((sin_designar.ultima, sin_designar.desde), (None, None))
+
+    def test_vacantes_a_una_fecha(self):
+        from personalizador.organigrama import vacantes
+
+        # En febrero solo el interino del departamento estaba designado.
+        claves = {v.nodo.clave for v in vacantes(fecha=date(2026, 2, 1))}
+        self.assertEqual(claves, {
+            f"directorio-{self.directorio.pk}", f"gerencia-{self.gerencia.pk}", f"direccion-{self.direccion.pk}",
+            f"departamento-{self.sin_designar.pk}",
+        })
+
+    def test_vista(self):
+        respuesta = self.client.get(self.url)
+        self.assertContains(respuesta, "Unidades vacantes (2)")
+        self.assertContains(respuesta, "Vacante desde el 01/07/2026")
+        self.assertContains(respuesta, "Sin designaciones registradas")
+        self.assertContains(respuesta, reverse("personalizador:organigrama-designar", args=["departamento", self.sin_designar.pk]))
+        self.assertNotContains(respuesta, "Cerrado")
+        self.assertContains(self.client.get(reverse("personalizador:organigrama-editar")), self.url)
+
+        # A una fecha es solo lectura.
+        respuesta = self.client.get(self.url, {"fecha": "2026-02-01"})
+        self.assertContains(respuesta, "Unidades vacantes (4)")
+        self.assertNotContains(respuesta, "organigrama/unidad/departamento/%d/designar/" % self.sin_designar.pk)
+
+        self.client.logout()
+        UserModel.objects.create_user(username="sin_permiso_vac", password="pass1234!")
+        self.client.login(username="sin_permiso_vac", password="pass1234!")
+        self.assertEqual(self.client.get(self.url).status_code, 403)

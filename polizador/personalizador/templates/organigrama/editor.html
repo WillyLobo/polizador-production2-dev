@@ -66,6 +66,9 @@
                  placeholder="Buscar unidad, CUOF, UNGI o autoridad…" aria-label="Buscar en el organigrama">
           <button type="button" class="btn btn-sm btn-outline-secondary" id="orgExpandir">Expandir todo</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" id="orgContraer">Contraer todo</button>
+          <button type="button" class="btn btn-sm btn-outline-danger" id="orgVacantes"
+                  hx-get="{% url "personalizador:organigrama-vacantes" %}{% if fecha %}?fecha={{ fecha|date:"Y-m-d" }}{% endif %}" hx-target="#orgPanel"
+                  title="Unidades activas sin autoridad designada"><i class="bi bi-person-exclamation me-1"></i>Vacantes</button>
           <div class="form-check form-switch ms-auto align-self-center">
             <input class="form-check-input" type="checkbox" role="switch" id="orgBajas" {% if incluir_bajas %}checked{% endif %}>
             <label class="form-check-label small" for="orgBajas">Mostrar dadas de baja</label>

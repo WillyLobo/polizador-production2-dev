@@ -30,6 +30,7 @@ urlpatterns = [
 	path("organigrama/", OrganigramaView, name="organigrama"),
 	path("organigrama/editar/", OrganigramaEditorView, name="organigrama-editar"),
 	path("organigrama/arbol/", OrganigramaArbolView, name="organigrama-arbol"),
+	path("organigrama/vacantes/", OrganigramaVacantesView, name="organigrama-vacantes"),
 	path("organigrama/unidad/<str:nivel>/<int:pk>/", OrganigramaUnidadView, name="organigrama-unidad"),
 	path("organigrama/unidad/<str:nivel>/<int:pk>/historial/", OrganigramaHistorialView, name="organigrama-historial"),
 	path("organigrama/unidad/<str:nivel>/<int:pk>/editar/", OrganigramaEditarDatosView, name="organigrama-editar-datos"),

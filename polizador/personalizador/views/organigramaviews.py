@@ -348,6 +348,21 @@ def OrganigramaHistorialView(request, nivel, pk):
 
 
 @login_required
+@permission_required("personalizador.view_directorio", raise_exception=True)
+def OrganigramaVacantesView(request):
+	"""Unidades activas sin autoridad designada (fragmento para el panel); con ?fecha=, a
+	esa fecha."""
+	from personalizador.organigrama import vacantes
+
+	fecha, _error = _fecha_organigrama(request)
+	return render(request, "organigrama/_vacantes.html", {
+		"vacantes": vacantes(fecha=fecha),
+		"fecha": fecha,
+		"puede_designar": fecha is None and request.user.has_perm("personalizador.add_designacionautoridad"),
+	})
+
+
+@login_required
 def OrganigramaEditarDatosView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import form_datos_unidad
 
