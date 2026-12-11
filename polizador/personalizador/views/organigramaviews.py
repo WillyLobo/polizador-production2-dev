@@ -1,4 +1,5 @@
 from django.contrib.auth.decorators import login_required, permission_required
+from django.http import Http404
 from django.shortcuts import render
 
 from personalizador.models import Directorio, Gerencia, Direccion, Departamento
@@ -154,3 +155,33 @@ def OrganigramaView(request):
 		"mermaid_source": mermaid_source,
 		"counts": counts,
 	})
+
+
+@login_required
+@permission_required("personalizador.view_directorio", raise_exception=True)
+def OrganigramaEditorView(request):
+	"""Arbol del organigrama con un panel por unidad (cargado con htmx desde
+	OrganigramaUnidadView). Por ahora solo lectura; las acciones se suman al panel."""
+	from personalizador.organigrama import arbol_organigrama
+
+	incluir_bajas = request.GET.get("bajas") == "1"
+	return render(request, "organigrama/editor.html", {
+		"raices": arbol_organigrama(incluir_bajas=incluir_bajas),
+		"incluir_bajas": incluir_bajas,
+	})
+
+
+@login_required
+@permission_required("personalizador.view_directorio", raise_exception=True)
+def OrganigramaUnidadView(request, nivel, pk):
+	"""Panel (fragmento HTML) con la ficha de una unidad del organigrama."""
+	from personalizador.organigrama import ficha_unidad
+
+	try:
+		ficha = ficha_unidad(nivel, pk)
+	except LookupError:
+		raise Http404("Unidad inexistente")
+	modelo = ficha["unidad"]._meta.model_name
+	ficha["puede_editar"] = request.user.has_perm(f"personalizador.change_{modelo}")
+	ficha["url_editar"] = f"personalizador:update-{nivel}"
+	return render(request, "organigrama/_panel.html", ficha)

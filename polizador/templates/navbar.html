@@ -207,6 +207,7 @@
             {% if perms.secretariador.add_encabezadodocumento %}<li><a class="dropdown-item" href="{% url "secretariador:actualizar-encabezado" %}"><i class="bi bi-file-earmark-word me-1"></i>Actualizar Encabezado</a></li>{% endif %}
             {% if perms.secretariador.view_instrumentoslegalesresoluciones %}<li><a class="dropdown-item" href="{% url "secretariador:lista-paquetes-resoluciones" %}"><i class="bi bi-file-earmark-zip me-1"></i>Paquetes de Resoluciones</a></li>{% endif %}
             <li><a class="dropdown-item" href="{% url "personalizador:organigrama" %}"><i class="bi bi-diagram-3 me-1"></i>Organigrama</a></li>
+            {% if perms.personalizador.view_directorio %}<li><a class="dropdown-item" href="{% url "personalizador:organigrama-editar" %}"><i class="bi bi-diagram-3-fill me-1"></i>Editar organigrama</a></li>{% endif %}
 
           </ul>
         </li>

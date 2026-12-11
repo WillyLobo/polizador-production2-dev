@@ -28,6 +28,8 @@ app_name = "personalizador"
 
 urlpatterns = [
 	path("organigrama/", OrganigramaView, name="organigrama"),
+	path("organigrama/editar/", OrganigramaEditorView, name="organigrama-editar"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/", OrganigramaUnidadView, name="organigrama-unidad"),
 	path("reportes/licencias-por-oficina/", ReporteLicenciasPorOficina.as_view(), name="reporte-licencias-por-oficina"),
 ]
 

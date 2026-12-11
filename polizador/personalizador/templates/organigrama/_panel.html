@@ -1,0 +1,111 @@
+<div class="card">
+  <div class="card-header d-flex align-items-center gap-2">
+    <span class="badge org-nivel-{{ nivel }}">{{ nombre_nivel }}</span>
+    <span class="fw-semibold">{{ unidad }}</span>
+    {% if not unidad.activo %}<span class="badge text-bg-secondary ms-auto">Dada de baja{% if unidad.fecha_baja %} el {{ unidad.fecha_baja|date:"d/m/Y" }}{% endif %}</span>{% endif %}
+  </div>
+  <div class="card-body small">
+    {% if oficinas_activas|length > 1 %}
+    <div class="alert alert-warning py-2">
+      <i class="bi bi-exclamation-triangle-fill me-1"></i>Esta unidad tiene {{ oficinas_activas|length }} oficinas activas y debería tener una sola. Se corrige al cargar el organigrama nuevo.
+    </div>
+    {% endif %}
+
+    <dl class="row mb-2">
+      <dt class="col-4">Depende de</dt>
+      <dd class="col-8">
+        {% if padre %}
+          <a href="#{{ padre.clave }}" data-org-clave="{{ padre.clave }}"
+             hx-get="{% url "personalizador:organigrama-unidad" padre.nivel padre.unidad.pk %}" hx-target="#orgPanel">{{ padre.nombre_nivel }} {{ padre.unidad }}</a>
+        {% else %}—{% endif %}
+      </dd>
+      <dt class="col-4">CUOF</dt><dd class="col-8">{{ cuof|default:"—" }}</dd>
+      <dt class="col-4">UNGI</dt><dd class="col-8">{{ ungi|default:"—" }}</dd>
+    </dl>
+    {% if responsabilidad_primaria %}
+    <details class="mb-3">
+      <summary class="fw-semibold">Responsabilidad primaria</summary>
+      <div class="mt-1" style="white-space: pre-line">{{ responsabilidad_primaria }}</div>
+    </details>
+    {% endif %}
+
+    <h6 class="border-bottom pb-1">Autoridad a cargo</h6>
+    {% with vigente=designaciones.0 %}
+    {% if vigente and not vigente.designacion_hasta %}
+      <p class="mb-2">
+        <a href="{% url "personalizador:ficha-agente" vigente.designacion_agente.pk %}">{{ vigente.designacion_agente.agente_nombreyapellido }}</a>
+        <span class="badge text-bg-light border">{{ vigente.get_designacion_caracter_display }}</span><br>
+        <span class="text-muted">
+          Desde {{ vigente.designacion_desde|date:"d/m/Y" }}{% if vigente.designacion_importada %} (aprox., importada){% endif %}
+          {% if vigente.instrumento %} · {{ vigente.instrumento }}{% endif %}
+        </span>
+      </p>
+    {% else %}
+      <p class="mb-2 fst-italic text-danger-emphasis">Vacante</p>
+    {% endif %}
+    {% endwith %}
+    {% if designaciones|length > 1 or designaciones.0.designacion_hasta %}
+    <details class="mb-3">
+      <summary>Historial de designaciones ({{ designaciones|length }})</summary>
+      <table class="table table-sm mt-1 mb-0">
+        <thead><tr><th>Agente</th><th>Carácter</th><th>Desde</th><th>Hasta</th><th>Instrumento</th></tr></thead>
+        <tbody>
+          {% for d in designaciones %}
+          <tr>
+            <td>{{ d.designacion_agente.agente_nombreyapellido }}</td>
+            <td>{{ d.get_designacion_caracter_display }}</td>
+            <td>{{ d.designacion_desde|date:"d/m/Y" }}</td>
+            <td>{{ d.designacion_hasta|date:"d/m/Y"|default:"vigente" }}</td>
+            <td>{{ d.instrumento|default:"—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </details>
+    {% endif %}
+
+    <h6 class="border-bottom pb-1">Dependientes ({{ dependientes|length }})</h6>
+    {% if dependientes %}
+    <ul class="list-unstyled mb-3">
+      {% for hijo in dependientes %}
+      <li>
+        <span class="badge org-nivel-{{ hijo.nivel }}">{{ hijo.nombre_nivel }}</span>
+        <a href="#{{ hijo.clave }}" data-org-clave="{{ hijo.clave }}"
+           hx-get="{% url "personalizador:organigrama-unidad" hijo.nivel hijo.unidad.pk %}" hx-target="#orgPanel">{{ hijo.unidad }}</a>
+        {% if not hijo.unidad.activo %}<span class="badge text-bg-secondary">baja</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="text-muted">Ninguno.</p>{% endif %}
+
+    <h6 class="border-bottom pb-1">Agentes activos ({{ agentes|length }})</h6>
+    {% if agentes %}
+    <ul class="list-unstyled mb-3">
+      {% for agente in agentes %}
+      <li>
+        <a href="{% url "personalizador:ficha-agente" agente.pk %}">{{ agente.agente_apellidos }}, {{ agente.agente_nombres }}</a>
+        {% if agente.denominacion_cargo %}<span class="text-muted">· {{ agente.denominacion_cargo }}</span>{% endif %}
+        {% if agente.cargo_interno_id %}<span class="badge text-bg-light border" title="Designación temporal en {{ agente.cargo_interno }}">designado en otra unidad</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="text-muted">Ninguno.</p>{% endif %}
+
+    {% if designados_temporales %}
+    <h6 class="border-bottom pb-1">Con designación temporal en esta unidad ({{ designados_temporales|length }})</h6>
+    <ul class="list-unstyled mb-3">
+      {% for agente in designados_temporales %}
+      <li>
+        <a href="{% url "personalizador:ficha-agente" agente.pk %}">{{ agente.agente_apellidos }}, {{ agente.agente_nombres }}</a>
+        <span class="text-muted">· de {{ agente.oficina|default:"sin oficina" }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% if puede_editar %}
+  <div class="card-footer d-flex gap-2">
+    <a class="btn btn-sm btn-outline-primary" href="{% url url_editar unidad.pk %}"><i class="bi bi-pencil me-1"></i>Editar datos</a>
+  </div>
+  {% endif %}
+</div>

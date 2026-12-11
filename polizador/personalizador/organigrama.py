@@ -10,9 +10,11 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 
-from personalizador.models import Agente, DesignacionAutoridad, Oficina
+from personalizador.models import (
+    Agente, Departamento, DesignacionAutoridad, Direccion, Directorio, Gerencia, NIVELES_ORGANIGRAMA, Oficina,
+)
 
 
 @dataclass
@@ -180,3 +182,154 @@ def designar_autoridad(unidad, agente, *, caracter, desde, resolucion=None, decr
     unidad._change_reason = motivo
     unidad.save()
     return designacion
+
+
+# --- Lectura del organigrama (vista de edicion) ---
+
+MODELOS_POR_NIVEL = {
+    "directorio": Directorio,
+    "gerencia": Gerencia,
+    "direccion": Direccion,
+    "departamento": Departamento,
+}
+
+NOMBRES_NIVEL = {
+    "directorio": "Directorio",
+    "gerencia": "Gerencia",
+    "direccion": "Dirección",
+    "departamento": "Departamento",
+}
+
+
+@dataclass
+class NodoOrganigrama:
+    unidad: object
+    nivel: str
+    hijos: list = field(default_factory=list)
+    agentes: int = 0        # agentes activos con oficina habitual en la unidad
+    agentes_total: int = 0  # idem, sumando todas sus dependientes
+    oficinas: int = 0       # oficinas activas propias: mas de una es un duplicado a corregir
+
+    @property
+    def clave(self):
+        return f"{self.nivel}-{self.unidad.pk}"
+
+    @property
+    def nombre_nivel(self):
+        return NOMBRES_NIVEL[self.nivel]
+
+    @property
+    def cuof(self):
+        return getattr(self.unidad, f"{self.nivel}_cuof")
+
+    @property
+    def autoridad(self):
+        return getattr(self.unidad, f"{self.nivel}_autoridad_a_cargo_fk")
+
+
+def _clave_padre(nivel, unidad):
+    """(nivel, pk) de la unidad de la que depende, leyendo solo los *_id (sin consultas)."""
+    candidatos = {
+        "directorio": [],
+        "gerencia": [("directorio", unidad.gerencia_directorio_id if nivel == "gerencia" else None)],
+        "direccion": [
+            ("gerencia", getattr(unidad, "direccion_gerencia_id", None)),
+            ("directorio", getattr(unidad, "direccion_directorio_id", None)),
+        ],
+        "departamento": [
+            ("direccion", getattr(unidad, "departamento_direccion_id", None)),
+            ("gerencia", getattr(unidad, "departamento_gerencia_id", None)),
+            ("directorio", getattr(unidad, "departamento_directorio_id", None)),
+        ],
+    }[nivel]
+    return next(((n, pk) for n, pk in candidatos if pk), None)
+
+
+def _clave_de_oficina(fila):
+    """(nivel, pk) del nodo mas especifico de una Oficina (fila de .values())."""
+    for nivel in reversed(NIVELES_ORGANIGRAMA):
+        if fila[f"cargo_{nivel}_id"]:
+            return (nivel, fila[f"cargo_{nivel}_id"])
+    return None
+
+
+def arbol_organigrama(incluir_bajas=False):
+    """Directorios (raices) con sus dependientes anidados, la autoridad a cargo y la
+    cantidad de agentes activos de cada unidad. Una cantidad fija de consultas."""
+    nodos = {}
+    for nivel, modelo in MODELOS_POR_NIVEL.items():
+        queryset = modelo.objects.select_related(f"{nivel}_autoridad_a_cargo_fk")
+        if not incluir_bajas:
+            queryset = queryset.filter(activo=True)
+        for unidad in queryset:
+            nodos[(nivel, unidad.pk)] = NodoOrganigrama(unidad=unidad, nivel=nivel)
+
+    oficina_a_nodo = {}
+    for fila in Oficina.objects.values("id", "activo", *(f"cargo_{n}_id" for n in NIVELES_ORGANIGRAMA)):
+        clave = _clave_de_oficina(fila)
+        if clave in nodos:
+            oficina_a_nodo[fila["id"]] = nodos[clave]
+            if fila["activo"]:
+                nodos[clave].oficinas += 1
+
+    for fila in Agente.objects.filter(activo=True, oficina__isnull=False).values("oficina_id").annotate(n=Count("id")):
+        nodo = oficina_a_nodo.get(fila["oficina_id"])
+        if nodo is not None:
+            nodo.agentes += fila["n"]
+
+    raices = []
+    for (nivel, _pk), nodo in nodos.items():
+        padre = nodos.get(_clave_padre(nivel, nodo.unidad))
+        (padre.hijos if padre else raices).append(nodo)
+
+    orden_nivel = {nivel: i for i, nivel in enumerate(NIVELES_ORGANIGRAMA)}
+
+    def ordenar_y_sumar(lista):
+        lista.sort(key=lambda n: (orden_nivel[n.nivel], str(n.unidad).lower()))
+        for nodo in lista:
+            ordenar_y_sumar(nodo.hijos)
+            nodo.agentes_total = nodo.agentes + sum(h.agentes_total for h in nodo.hijos)
+
+    ordenar_y_sumar(raices)
+    return raices
+
+
+def ficha_unidad(nivel, pk):
+    """Todo lo que muestra el panel de una unidad. Levanta LookupError si no existe."""
+    modelo = MODELOS_POR_NIVEL.get(nivel)
+    if modelo is None:
+        raise LookupError(nivel)
+    unidad = modelo.objects.filter(pk=pk).first()
+    if unidad is None:
+        raise LookupError(pk)
+
+    oficinas = list(unidad.oficinas_propias().order_by("pk"))
+    relacionadas = ("oficina", "categoria", "denominacion_cargo")
+    dependientes = []
+    for queryset in unidad.dependientes_directos():
+        hijo_nivel = queryset.model.NIVEL
+        for hijo in queryset.order_by(f"{hijo_nivel}_nombre"):
+            dependientes.append(NodoOrganigrama(unidad=hijo, nivel=hijo_nivel))
+    padre = unidad.unidad_padre()
+    return {
+        "unidad": unidad,
+        "nivel": nivel,
+        "nombre_nivel": NOMBRES_NIVEL[nivel],
+        "cuof": getattr(unidad, f"{nivel}_cuof"),
+        "ungi": getattr(unidad, f"{nivel}_ungi"),
+        "responsabilidad_primaria": getattr(unidad, f"{nivel}_responsabilidadprimaria", None),
+        "padre": NodoOrganigrama(unidad=padre, nivel=padre.NIVEL) if padre else None,
+        "dependientes": dependientes,
+        "designaciones": list(unidad.designaciones().select_related(
+            "designacion_agente", "designacion_resolucion", "designacion_decreto",
+        )),
+        "oficinas_activas": [o for o in oficinas if o.activo],
+        "agentes": list(
+            Agente.objects.filter(activo=True, oficina__in=oficinas).select_related(*relacionadas)
+            .order_by("agente_apellidos", "agente_nombres")
+        ),
+        "designados_temporales": list(
+            Agente.objects.filter(activo=True, cargo_interno__in=oficinas).select_related(*relacionadas)
+            .order_by("agente_apellidos", "agente_nombres")
+        ),
+    }

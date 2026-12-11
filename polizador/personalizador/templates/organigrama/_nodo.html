@@ -1,0 +1,24 @@
+<li class="org-nodo{% if not nodo.unidad.activo %} org-baja{% endif %}" data-clave="{{ nodo.clave }}" data-nivel="{{ nodo.nivel }}"
+    data-texto="{{ nodo.unidad|lower }} {{ nodo.cuof|default:''|lower }} {{ nodo.autoridad.agente_nombreyapellido|default:''|lower }}">
+  <div class="org-fila d-flex align-items-center gap-2">
+    {% if nodo.hijos %}
+      <button type="button" class="org-toggle btn btn-link btn-sm p-0" aria-expanded="true" aria-label="Expandir o contraer {{ nodo.unidad }}"><i class="bi bi-chevron-down"></i></button>
+    {% else %}
+      <span class="org-toggle"></span>
+    {% endif %}
+    <span class="badge org-nivel org-nivel-{{ nodo.nivel }}" title="{{ nodo.nombre_nivel }}">{% if nodo.nivel == "directorio" %}D{% elif nodo.nivel == "gerencia" %}G{% elif nodo.nivel == "direccion" %}Di{% else %}De{% endif %}</span>
+    <a class="org-nombre" href="#{{ nodo.clave }}"
+       hx-get="{% url "personalizador:organigrama-unidad" nodo.nivel nodo.unidad.pk %}" hx-target="#orgPanel">{{ nodo.unidad }}</a>
+    {% if not nodo.unidad.activo %}<span class="badge text-bg-secondary">baja</span>{% endif %}
+    {% if nodo.oficinas > 1 %}<i class="bi bi-exclamation-triangle-fill text-warning" title="La unidad tiene {{ nodo.oficinas }} oficinas activas: debería tener una sola."></i>{% endif %}
+    <span class="ms-auto small text-truncate text-end {% if not nodo.autoridad %}text-danger-emphasis fst-italic{% else %}text-muted{% endif %}" style="max-width: 14rem">
+      {{ nodo.autoridad.agente_nombreyapellido|default:"vacante" }}
+    </span>
+    <span class="badge text-bg-light border" title="Agentes activos en la unidad / con sus dependientes">{{ nodo.agentes }}{% if nodo.agentes_total != nodo.agentes %} / {{ nodo.agentes_total }}{% endif %}</span>
+  </div>
+  {% if nodo.hijos %}
+  <ul>
+    {% for hijo in nodo.hijos %}{% include "organigrama/_nodo.html" with nodo=hijo %}{% endfor %}
+  </ul>
+  {% endif %}
+</li>

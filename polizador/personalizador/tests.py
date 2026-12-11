@@ -1778,3 +1778,98 @@ class DesignacionAutoridadTest(TestCase):
         respuesta = self.client.get(reverse("personalizador:update-gerencia", args=[self.gerencia.pk]))
         self.assertNotContains(respuesta, 'name="gerencia_autoridad_a_cargo_fk"')
         self.assertContains(respuesta, agente.agente_nombreyapellido)
+
+
+class OrganigramaEditorTest(TestCase):
+    """Arbol del organigrama y panel de cada unidad (vista de edicion, solo lectura)."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia, Oficina
+        from personalizador.organigrama import designar_autoridad
+
+        genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=self.directorio, gerencia_nombre="Gerencia Operativa", gerencia_cuof="G-1")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Certificaciones", direccion_cuof="DI-1")
+        self.departamento = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Certificados", departamento_cuof="DE-1")
+        self.cerrado = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Cerrado", departamento_cuof="DE-2")
+        self.cerrado.activo = False
+        self.cerrado.save()
+        self.duplicada = Oficina.objects.create(cargo_gerencia=self.gerencia)
+
+        def agente(dni, apellido, oficina, **kwargs):
+            return Agente.objects.create(
+                agente_nombres="Ana", agente_apellidos=apellido, sexo=genero,
+                dni=dni, cuil=f"27{dni}4", oficina=oficina, **kwargs,
+            )
+        self.jefa = agente(30000001, "Gomez", self.direccion.oficina_principal())
+        agente(30000002, "Lopez", self.departamento.oficina_principal())
+        agente(30000003, "Diaz", self.departamento.oficina_principal())
+        agente(30000004, "Retirado", self.departamento.oficina_principal(), activo=False, jubilado=True)
+        designar_autoridad(self.direccion, self.jefa, caracter="TIT", desde=date(2026, 1, 1))
+
+        self.user = UserModel.objects.create_user(username="org_user", password="pass1234!")
+        self.user.user_permissions.add(Permission.objects.get(codename="view_directorio", content_type__app_label="personalizador"))
+        self.client.login(username="org_user", password="pass1234!")
+
+    def _nodos(self, raices):
+        for nodo in raices:
+            yield nodo
+            yield from self._nodos(nodo.hijos)
+
+    def test_arbol_estructura_conteos_y_duplicados(self):
+        from personalizador.organigrama import arbol_organigrama
+
+        raices = arbol_organigrama()
+        self.assertEqual([n.unidad for n in raices], [self.directorio])
+        nodos = {n.clave: n for n in self._nodos(raices)}
+        direccion = nodos[f"direccion-{self.direccion.pk}"]
+        self.assertEqual([h.unidad for h in direccion.hijos], [self.departamento])
+        self.assertEqual((direccion.agentes, direccion.agentes_total), (1, 3))
+        self.assertEqual(direccion.autoridad, self.jefa)
+        self.assertEqual(nodos[f"gerencia-{self.gerencia.pk}"].oficinas, 2)
+        self.assertNotIn(f"departamento-{self.cerrado.pk}", nodos)
+
+    def test_arbol_con_bajas_y_cantidad_fija_de_consultas(self):
+        from personalizador.organigrama import arbol_organigrama
+
+        with self.assertNumQueries(6):
+            nodos = {n.clave for n in self._nodos(arbol_organigrama(incluir_bajas=True))}
+        self.assertIn(f"departamento-{self.cerrado.pk}", nodos)
+
+    def test_pagina_del_editor(self):
+        respuesta = self.client.get(reverse("personalizador:organigrama-editar"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "Certificaciones")
+        self.assertContains(respuesta, self.jefa.agente_nombreyapellido)
+        self.assertNotContains(respuesta, "Cerrado")
+        self.assertContains(self.client.get(reverse("personalizador:organigrama-editar"), {"bajas": "1"}), "Cerrado")
+
+    def test_panel_de_unidad(self):
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion.pk]))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, self.jefa.agente_nombreyapellido)
+        self.assertContains(respuesta, "Certificados")      # dependiente activo
+        self.assertContains(respuesta, "Cerrado")           # dependiente de baja, marcado
+        self.assertContains(respuesta, "Gerencia Operativa")  # de quien depende
+        self.assertNotContains(respuesta, "Editar datos")   # sin permiso de cambio
+
+    def test_panel_muestra_agentes_y_advertencia_de_duplicado(self):
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["departamento", self.departamento.pk]))
+        self.assertContains(respuesta, "Lopez, Ana")
+        self.assertNotContains(respuesta, "Retirado")
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["gerencia", self.gerencia.pk]))
+        self.assertContains(respuesta, "debería tener una sola")
+
+    def test_panel_con_permiso_de_edicion_muestra_el_link(self):
+        self.user.user_permissions.add(Permission.objects.get(codename="change_direccion", content_type__app_label="personalizador"))
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion.pk]))
+        self.assertContains(respuesta, reverse("personalizador:update-direccion", args=[self.direccion.pk]))
+
+    def test_panel_de_unidad_inexistente(self):
+        self.assertEqual(self.client.get(reverse("personalizador:organigrama-unidad", args=["oficina", 1])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", 99999])).status_code, 404)
+
+    def test_requiere_permiso(self):
+        self.user.user_permissions.clear()
+        self.assertEqual(self.client.get(reverse("personalizador:organigrama-editar")).status_code, 403)
