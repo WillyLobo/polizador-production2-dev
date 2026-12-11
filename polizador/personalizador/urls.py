@@ -36,6 +36,8 @@ urlpatterns = [
 	path("organigrama/unidad/<str:nivel>/<int:pk>/mover/", OrganigramaMoverView, name="organigrama-mover"),
 	path("organigrama/unidad/<str:nivel>/<int:pk>/baja/", OrganigramaBajaView, name="organigrama-baja"),
 	path("organigrama/unidad/<str:nivel>/<int:pk>/reactivar/", OrganigramaReactivarView, name="organigrama-reactivar"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/designar/", OrganigramaDesignarView, name="organigrama-designar"),
+	path("organigrama/designacion/<int:pk>/instrumento/", OrganigramaInstrumentoDesignacionView, name="organigrama-instrumento-designacion"),
 	path("reportes/licencias-por-oficina/", ReporteLicenciasPorOficina.as_view(), name="reporte-licencias-por-oficina"),
 ]
 

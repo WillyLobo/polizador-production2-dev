@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 {% block title %}<title>Editar organigrama | Polizador</title>{% endblock title %}
+{{ form_media }}
 
 <style>
   .org-arbol { max-height: 78vh; overflow: auto; }
@@ -122,6 +123,13 @@
   document.getElementById("orgPanel").addEventListener("click", function (e) {
     var link = e.target.closest("[data-org-clave]");
     if (link) mostrar(link.dataset.orgClave);
+  });
+
+  // Los formularios del panel llegan por htmx: hay que inicializar sus select2.
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    if (e.detail.target.id === "orgPanel" && window.jQuery && $.fn.djangoSelect2) {
+      $(e.detail.target).find(".django-select2").djangoSelect2();
+    }
   });
 
   // Despues de un cambio desde el panel se recarga solo el árbol, conservando qué ramas

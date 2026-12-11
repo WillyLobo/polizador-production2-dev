@@ -201,6 +201,8 @@ def _render_panel(request, unidad, mensaje=None, cambio=False):
 		"puede_editar": puede_cambiar,
 		"puede_mover": puede_cambiar and nivel != "directorio" and unidad.activo,
 		"puede_agregar": unidad.activo and bool(_niveles_que_puede_agregar(request.user, unidad)),
+		"puede_designar": unidad.activo and request.user.has_perm("personalizador.add_designacionautoridad"),
+		"puede_corregir_designacion": request.user.has_perm("personalizador.change_designacionautoridad"),
 	})
 	respuesta = render(request, "organigrama/_panel.html", ficha)
 	if cambio:
@@ -214,6 +216,7 @@ URL_ACCION = {
 	"mover": "personalizador:organigrama-mover",
 	"baja": "personalizador:organigrama-baja",
 	"reactivar": "personalizador:organigrama-reactivar",
+	"designar": "personalizador:organigrama-designar",
 }
 
 
@@ -221,7 +224,7 @@ def _render_accion(request, unidad, titulo, plantilla, contexto):
 	"""Formulario de una accion, en el lugar del panel (vuelve al panel al guardar o cancelar)."""
 	return render(request, "organigrama/_accion.html", {
 		"unidad": unidad, "nivel": unidad.NIVEL, "titulo": titulo, "plantilla": plantilla,
-		"url_accion": reverse(URL_ACCION[contexto["accion"]], args=[unidad.NIVEL, unidad.pk]),
+		"url_accion": contexto.pop("url_accion", None) or reverse(URL_ACCION[contexto["accion"]], args=[unidad.NIVEL, unidad.pk]),
 		**contexto,
 	})
 
@@ -239,9 +242,13 @@ def OrganigramaEditorView(request):
 	from personalizador.organigrama import arbol_organigrama
 
 	incluir_bajas = request.GET.get("bajas") == "1"
+	from personalizador.forms.organigramaforms import DesignarAutoridadForm
+
 	return render(request, "organigrama/editor.html", {
 		"raices": arbol_organigrama(incluir_bajas=incluir_bajas),
 		"incluir_bajas": incluir_bajas,
+		# JS/CSS de django-select2 para los formularios que se cargan en el panel.
+		"form_media": DesignarAutoridadForm().media,
 	})
 
 
@@ -359,3 +366,56 @@ def OrganigramaReactivarView(request, nivel, pk):
 		else:
 			return _render_panel(request, unidad, "Unidad reactivada.", cambio=True)
 	return _render_accion(request, unidad, "Reactivar", "organigrama/_form_campos.html", {"form": form, "accion": "reactivar"})
+
+
+@login_required
+@permission_required("personalizador.add_designacionautoridad", raise_exception=True)
+def OrganigramaDesignarView(request, nivel, pk):
+	from personalizador.forms.organigramaforms import DesignarAutoridadForm
+	from personalizador.models import DesignacionAutoridad
+	from personalizador.organigrama import designar_autoridad
+
+	unidad = _unidad_o_404(nivel, pk)
+	form = DesignarAutoridadForm(request.POST or None, unidad=unidad, user=request.user)
+	if request.method == "POST" and form.is_valid():
+		datos = form.cleaned_data
+		try:
+			designacion = designar_autoridad(
+				unidad, datos["agente"], caracter=datos["caracter"], desde=datos["desde"],
+				resolucion=datos["resolucion"], decreto=datos["decreto"], observaciones=datos["observaciones"],
+			)
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			agente = designacion.designacion_agente
+			agente.refresh_from_db()
+			mensaje = f"{agente.agente_nombreyapellido} queda a cargo desde {datos['desde']:%d/%m/%Y}."
+			oficina = unidad.oficina_principal()
+			if datos["caracter"] != DesignacionAutoridad.CARACTER_TITULAR and oficina and agente.cargo_interno_id == oficina.pk:
+				mensaje += " Se le cargó la designación temporal en esta unidad."
+			return _render_panel(request, unidad, mensaje, cambio=True)
+	return _render_accion(request, unidad, "Designar a cargo", "organigrama/_form_designar.html", {
+		"form": form, "accion": "designar", "vigente": unidad.designacion_vigente(),
+	})
+
+
+@login_required
+@permission_required("personalizador.change_designacionautoridad", raise_exception=True)
+def OrganigramaInstrumentoDesignacionView(request, pk):
+	from personalizador.forms.organigramaforms import InstrumentoDesignacionForm
+	from personalizador.models import DesignacionAutoridad
+
+	designacion = DesignacionAutoridad.objects.filter(pk=pk).first()
+	if designacion is None:
+		raise Http404("Designación inexistente")
+	unidad = designacion.unidad
+	form = InstrumentoDesignacionForm(request.POST or None, instance=designacion, user=request.user)
+	if request.method == "POST" and form.is_valid():
+		designacion = form.save(commit=False)
+		designacion._change_reason = "Corrección de instrumento desde el organigrama"
+		designacion.save()
+		return _render_panel(request, unidad, "Instrumento guardado.")
+	return _render_accion(request, unidad, f"Instrumento de la designación de {designacion.designacion_agente.agente_nombreyapellido}", "organigrama/_form_campos.html", {
+		"form": form, "accion": "instrumento",
+		"url_accion": reverse("personalizador:organigrama-instrumento-designacion", args=[designacion.pk]),
+	})

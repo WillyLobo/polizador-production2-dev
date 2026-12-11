@@ -32,7 +32,13 @@
     </details>
     {% endif %}
 
-    <h6 class="border-bottom pb-1">Autoridad a cargo</h6>
+    <div class="d-flex align-items-center border-bottom pb-1 mb-2">
+      <h6 class="mb-0">Autoridad a cargo</h6>
+      {% if puede_designar %}
+      <button type="button" class="btn btn-sm btn-outline-primary py-0 ms-auto"
+              hx-get="{% url "personalizador:organigrama-designar" nivel unidad.pk %}" hx-target="#orgPanel"><i class="bi bi-person-badge me-1"></i>Designar</button>
+      {% endif %}
+    </div>
     {% with vigente=designaciones.0 %}
     {% if vigente and not vigente.designacion_hasta %}
       <p class="mb-2">
@@ -40,26 +46,33 @@
         <span class="badge text-bg-light border">{{ vigente.get_designacion_caracter_display }}</span><br>
         <span class="text-muted">
           Desde {{ vigente.designacion_desde|date:"d/m/Y" }}{% if vigente.designacion_importada %} (aprox., importada){% endif %}
-          {% if vigente.instrumento %} · {{ vigente.instrumento }}{% endif %}
+          · {% if vigente.instrumento %}{{ vigente.instrumento }}{% else %}<span class="fst-italic">sin instrumento</span>{% endif %}
         </span>
+        {% if puede_corregir_designacion %}
+        <a href="#" class="ms-1" title="{% if vigente.instrumento %}Corregir{% else %}Cargar{% endif %} instrumento"
+           hx-get="{% url "personalizador:organigrama-instrumento-designacion" vigente.pk %}" hx-target="#orgPanel"><i class="bi bi-pencil-square"></i></a>
+        {% endif %}
       </p>
     {% else %}
       <p class="mb-2 fst-italic text-danger-emphasis">Vacante</p>
     {% endif %}
     {% endwith %}
-    {% if designaciones|length > 1 or designaciones.0.designacion_hasta %}
+    {% if designaciones %}
     <details class="mb-3">
       <summary>Historial de designaciones ({{ designaciones|length }})</summary>
       <table class="table table-sm mt-1 mb-0">
-        <thead><tr><th>Agente</th><th>Carácter</th><th>Desde</th><th>Hasta</th><th>Instrumento</th></tr></thead>
+        <thead><tr><th>Agente</th><th>Carácter</th><th>Desde</th><th>Hasta</th><th>Instrumento</th>{% if puede_corregir_designacion %}<th></th>{% endif %}</tr></thead>
         <tbody>
           {% for d in designaciones %}
           <tr>
             <td>{{ d.designacion_agente.agente_nombreyapellido }}</td>
             <td>{{ d.get_designacion_caracter_display }}</td>
-            <td>{{ d.designacion_desde|date:"d/m/Y" }}</td>
+            <td>{{ d.designacion_desde|date:"d/m/Y" }}{% if d.designacion_importada %}<span class="text-muted" title="Importada: fecha aproximada">*</span>{% endif %}</td>
             <td>{{ d.designacion_hasta|date:"d/m/Y"|default:"vigente" }}</td>
             <td>{{ d.instrumento|default:"—" }}</td>
+            {% if puede_corregir_designacion %}
+            <td><a href="#" title="Corregir instrumento" hx-get="{% url "personalizador:organigrama-instrumento-designacion" d.pk %}" hx-target="#orgPanel"><i class="bi bi-pencil-square"></i></a></td>
+            {% endif %}
           </tr>
           {% endfor %}
         </tbody>

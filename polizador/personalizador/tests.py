@@ -2028,3 +2028,96 @@ class OrganigramaAccionesTest(TestCase):
     def test_fragmento_del_arbol(self):
         respuesta = self.client.get(reverse("personalizador:organigrama-arbol"))
         self.assertContains(respuesta, f'data-clave="departamento-{self.departamento.pk}"')
+
+
+class OrganigramaDesignacionesPanelTest(TestCase):
+    """Designar autoridad y corregir el instrumento de una designacion desde el panel."""
+
+    def setUp(self):
+        from personalizador.models import Direccion, Directorio, Gerencia
+        from secretariador.models import InstrumentosLegalesResoluciones
+
+        genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.de_la_direccion = Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos="Gomez", sexo=genero, dni=30000001, cuil="27300000014",
+            oficina=self.direccion.oficina_principal(),
+        )
+        self.de_la_gerencia = Agente.objects.create(
+            agente_nombres="Luis", agente_apellidos="Lopez", sexo=genero, dni=30000002, cuil="20300000024",
+            oficina=self.gerencia.oficina_principal(),
+        )
+        self.resolucion = InstrumentosLegalesResoluciones.objects.create(
+            instrumentolegalresoluciones_tipo="P", instrumentolegalresoluciones_numero=38,
+            instrumentolegalresoluciones_ano="2026",
+        )
+        self.user = UserModel.objects.create_user(username="org_rrhh", password="pass1234!")
+        for codename in ("view_directorio", "add_designacionautoridad", "change_designacionautoridad"):
+            self.user.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        self.client.login(username="org_rrhh", password="pass1234!")
+        self.url = reverse("personalizador:organigrama-designar", args=["direccion", self.direccion.pk])
+
+    def test_panel_muestra_designar_y_corregir(self):
+        from personalizador.organigrama import designar_autoridad
+
+        designacion = designar_autoridad(self.direccion, self.de_la_direccion, caracter="TIT", desde=date(2026, 1, 1))
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion.pk]))
+        self.assertContains(respuesta, self.url)
+        self.assertContains(respuesta, "sin instrumento")
+        self.assertContains(respuesta, reverse("personalizador:organigrama-instrumento-designacion", args=[designacion.pk]))
+
+    def test_designar_titular(self):
+        self.assertContains(self.client.get(self.url), 'name="agente"')
+        respuesta = self.client.post(self.url, {
+            "agente": self.de_la_direccion.pk, "caracter": "TIT", "desde": "2026-03-01",
+            "resolucion": self.resolucion.pk, "decreto": "", "observaciones": "",
+        })
+        self.assertContains(respuesta, "queda a cargo desde 01/03/2026")
+        self.assertIn("organigramaCambiado", respuesta["HX-Trigger"])
+        self.direccion.refresh_from_db()
+        self.assertEqual(self.direccion.direccion_autoridad_a_cargo_fk, self.de_la_direccion)
+        self.assertEqual(self.direccion.designacion_vigente().designacion_resolucion, self.resolucion)
+
+    def test_designar_interino_de_otra_oficina_avisa_la_designacion_temporal(self):
+        respuesta = self.client.post(self.url, {
+            "agente": self.de_la_gerencia.pk, "caracter": "INT", "desde": "2026-03-01",
+            "resolucion": "", "decreto": "", "observaciones": "",
+        })
+        self.assertContains(respuesta, "Se le cargó la designación temporal")
+        self.de_la_gerencia.refresh_from_db()
+        self.assertEqual(self.de_la_gerencia.cargo_interno, self.direccion.oficina_principal())
+
+    def test_designar_con_fecha_anterior_a_la_vigente_muestra_el_error(self):
+        from personalizador.organigrama import designar_autoridad
+
+        designar_autoridad(self.direccion, self.de_la_direccion, caracter="TIT", desde=date(2026, 6, 1))
+        respuesta = self.client.post(self.url, {
+            "agente": self.de_la_gerencia.pk, "caracter": "TIT", "desde": "2026-05-01",
+            "resolucion": "", "decreto": "", "observaciones": "",
+        })
+        self.assertContains(respuesta, "la nueva tiene que ser posterior")
+        self.direccion.refresh_from_db()
+        self.assertEqual(self.direccion.direccion_autoridad_a_cargo_fk, self.de_la_direccion)
+
+    def test_designar_requiere_permiso(self):
+        self.user.user_permissions.remove(Permission.objects.get(codename="add_designacionautoridad", content_type__app_label="personalizador"))
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        respuesta = self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion.pk]))
+        self.assertNotContains(respuesta, self.url)
+
+    def test_cargar_instrumento_de_una_designacion(self):
+        from personalizador.organigrama import designar_autoridad
+
+        designacion = designar_autoridad(self.direccion, self.de_la_direccion, caracter="TIT", desde=date(2026, 1, 1))
+        url = reverse("personalizador:organigrama-instrumento-designacion", args=[designacion.pk])
+        respuesta = self.client.post(url, {"designacion_resolucion": self.resolucion.pk, "designacion_decreto": "", "designacion_observaciones": "Firmada"})
+        self.assertContains(respuesta, "Instrumento guardado")
+        designacion.refresh_from_db()
+        self.assertEqual(designacion.designacion_resolucion, self.resolucion)
+        self.assertEqual(designacion.designacion_observaciones, "Firmada")
+
+    def test_editor_incluye_los_scripts_de_select2(self):
+        respuesta = self.client.get(reverse("personalizador:organigrama-editar"))
+        self.assertContains(respuesta, "django_select2")

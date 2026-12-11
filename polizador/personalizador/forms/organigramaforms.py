@@ -2,8 +2,12 @@
 from django import forms
 from django.utils import timezone
 
+from carga.forms.mixins import AddRelatedPermissionMixin
 from core.widgets import DateHTMLWidget
-from personalizador.organigrama import MODELOS_POR_NIVEL, NOMBRES_NIVEL, niveles_inferiores
+from personalizador.models import Agente, DesignacionAutoridad
+from personalizador.organigrama import MODELOS_POR_NIVEL, NOMBRES_NIVEL, niveles_inferiores, validar_designacion
+from personalizador.views.ajaxviews import agenteactivowidget, decretoagentewidget, resolucionagentewidget
+from secretariador.models import InstrumentosLegalesDecretos, InstrumentosLegalesResoluciones
 
 MOTIVO_HELP = "Opcional. Queda en el historial (ej. Resolución 1234/2026)."
 
@@ -73,3 +77,56 @@ class BajaUnidadForm(forms.Form):
 class MotivoForm(forms.Form):
 	motivo = forms.CharField(label="Motivo", max_length=100, required=False, help_text=MOTIVO_HELP,
 		widget=forms.TextInput(attrs={"class": "form-control form-control-sm"}))
+
+
+INSTRUMENTO_HELP = "Resolución o decreto que dispone la designación (uno u otro). Se puede cargar después."
+
+
+class DesignarAutoridadForm(AddRelatedPermissionMixin, forms.Form):
+	agente = forms.ModelChoiceField(
+		label="Agente", queryset=Agente.objects.filter(activo=True),
+		widget=agenteactivowidget(attrs={"class": "form-control", "data-placeholder": "Buscar por apellido o nombre"}),
+	)
+	caracter = forms.ChoiceField(label="Carácter", choices=DesignacionAutoridad.CARACTER_CHOICES)
+	desde = forms.DateField(label="Desde", widget=DateHTMLWidget(attrs={"class": "form-control form-control-sm", "type": "date"}))
+	resolucion = forms.ModelChoiceField(
+		label="Resolución", required=False, queryset=InstrumentosLegalesResoluciones.objects.all(),
+		widget=resolucionagentewidget(attrs={"class": "form-control", "data-placeholder": "Buscar resolución (ej. 1234/2026)"}), help_text=INSTRUMENTO_HELP,
+	)
+	decreto = forms.ModelChoiceField(
+		label="Decreto", required=False, queryset=InstrumentosLegalesDecretos.objects.all(),
+		widget=decretoagentewidget(attrs={"class": "form-control", "data-placeholder": "Buscar decreto (ej. 1234/2026)"}),
+	)
+	observaciones = forms.CharField(label="Observaciones", required=False, widget=forms.Textarea(attrs={"class": "form-control form-control-sm", "rows": 2}))
+
+	def __init__(self, *args, unidad=None, **kwargs):
+		super().__init__(*args, **kwargs)
+		self.unidad = unidad
+		self.fields["caracter"].widget.attrs["class"] = "form-select form-select-sm"
+		self.fields["caracter"].help_text = (
+			"Interino o a cargo: si el agente es de otra oficina, se le carga la designación temporal en esta unidad."
+		)
+
+	def clean(self):
+		datos = super().clean()
+		if self.unidad is not None and datos.get("agente") and datos.get("desde"):
+			validar_designacion(
+				self.unidad, datos["agente"], desde=datos["desde"],
+				resolucion=datos.get("resolucion"), decreto=datos.get("decreto"),
+			)
+		return datos
+
+
+class InstrumentoDesignacionForm(AddRelatedPermissionMixin, forms.ModelForm):
+	"""Corrige el instrumento y las observaciones de una designacion ya cargada (ej. las
+	importadas, que no tienen instrumento)."""
+
+	class Meta:
+		model = DesignacionAutoridad
+		fields = ["designacion_resolucion", "designacion_decreto", "designacion_observaciones"]
+		widgets = {
+			"designacion_resolucion": resolucionagentewidget(attrs={"class": "form-control", "data-placeholder": "Buscar resolución (ej. 1234/2026)"}),
+			"designacion_decreto": decretoagentewidget(attrs={"class": "form-control", "data-placeholder": "Buscar decreto (ej. 1234/2026)"}),
+			"designacion_observaciones": forms.Textarea(attrs={"class": "form-control form-control-sm", "rows": 2}),
+		}
+		help_texts = {"designacion_resolucion": "Una resolución o un decreto, no ambos."}

@@ -80,6 +80,13 @@ class oficinaactivawidget(SoloActivasWidgetMixin, oficinawidget):
     """Para asignar oficina a un agente. oficinawidget (sin filtro) queda para los
     filtros de reportes, donde las oficinas dadas de baja siguen siendo validas."""
 
+class agenteactivowidget(SoloActivasWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+    """Solo agentes activos (ej. para designar la autoridad de una unidad del organigrama)."""
+    search_fields = [
+        "agente_apellidos__icontains",
+        "agente_nombres__icontains",
+    ]
+
 class InstrumentoNumeroSearchMixin:
     """Si el termino buscado tiene forma de numeracion ('940/32/2015', '1458/12'), filtra por
     numero/año(/acta) en vez de por los search_fields de texto."""
