@@ -1392,3 +1392,259 @@ class EstructuraOrganicaProtegidaTest(TestCase):
 
         self.gerencia.refresh_from_db()
         self.assertIsNone(self.gerencia.gerencia_autoridad_a_cargo_fk)
+
+
+class OrganigramaBajaYReestructuracionTest(TestCase):
+    """Unidades dadas de baja en vez de eliminadas, sincronizacion de los niveles copiados
+    al cambiar la dependencia de una unidad, y reestructuracion de oficinas."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia, Oficina
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.presidencia = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.vocalia = Directorio.objects.create(directorio_nombre="Vocalia", directorio_cuof="D-2")
+        self.gerencia_a = Gerencia.objects.create(gerencia_directorio=self.presidencia, gerencia_nombre="Gerencia A", gerencia_cuof="G-A")
+        self.gerencia_b = Gerencia.objects.create(gerencia_directorio=self.presidencia, gerencia_nombre="Gerencia B", gerencia_cuof="G-B")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia_a, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.departamento = Departamento.objects.create(
+            departamento_direccion=self.direccion, departamento_gerencia=self.gerencia_a,
+            departamento_nombre="Departamento", departamento_cuof="DE-1",
+        )
+        self.oficina_departamento = Oficina.objects.create(cargo_departamento=self.departamento)
+        self.oficina_direccion = Oficina.objects.create(cargo_direccion=self.direccion)
+        self.oficina_gerencia_b = Oficina.objects.create(cargo_gerencia=self.gerencia_b)
+
+    def _agente(self, dni, **kwargs):
+        return Agente.objects.create(
+            agente_nombres="Juan", agente_apellidos=f"Perez {dni}",
+            sexo=self.genero, dni=dni, cuil=f"20{dni}3", **kwargs,
+        )
+
+    # --- sincronizacion de la jerarquia ---
+
+    def test_oficina_deriva_los_niveles_de_su_nodo(self):
+        o = self.oficina_departamento
+        self.assertEqual(
+            (o.cargo_directorio, o.cargo_gerencia, o.cargo_direccion),
+            (self.presidencia, self.gerencia_a, self.direccion),
+        )
+
+    def test_mover_direccion_a_otra_gerencia_actualiza_departamentos_y_oficinas(self):
+        self.direccion.direccion_gerencia = self.gerencia_b
+        self.direccion.save()
+
+        self.departamento.refresh_from_db()
+        self.oficina_departamento.refresh_from_db()
+        self.oficina_direccion.refresh_from_db()
+        self.assertEqual(self.departamento.departamento_gerencia, self.gerencia_b)
+        self.assertEqual(self.oficina_departamento.cargo_gerencia, self.gerencia_b)
+        self.assertEqual(self.oficina_direccion.cargo_gerencia, self.gerencia_b)
+        self.assertEqual(
+            self.oficina_departamento.cargos_history.first().history_change_reason,
+            "Sincronización de jerarquía del organigrama",
+        )
+
+    def test_mover_direccion_directo_a_un_directorio(self):
+        self.direccion.direccion_gerencia = None
+        self.direccion.direccion_directorio = self.vocalia
+        self.direccion.save()
+
+        self.oficina_departamento.refresh_from_db()
+        self.assertIsNone(self.oficina_departamento.cargo_gerencia)
+        self.assertEqual(self.oficina_departamento.cargo_directorio, self.vocalia)
+
+    def test_mover_gerencia_a_otro_directorio(self):
+        self.gerencia_a.gerencia_directorio = self.vocalia
+        self.gerencia_a.save()
+
+        self.oficina_departamento.refresh_from_db()
+        self.assertEqual(self.oficina_departamento.cargo_directorio, self.vocalia)
+
+    def test_oficina_rechaza_nivel_que_no_corresponde(self):
+        from personalizador.models import Oficina
+
+        oficina = Oficina(cargo_departamento=self.departamento, cargo_gerencia=self.gerencia_b)
+        with self.assertRaises(ValidationError) as ctx:
+            oficina.full_clean()
+        self.assertIn("cargo_gerencia", ctx.exception.message_dict)
+
+    # --- baja de unidades ---
+
+    def test_baja_de_oficina_con_agentes_activos_se_rechaza(self):
+        self._agente(30000001, oficina=self.oficina_departamento)
+        self.oficina_departamento.activo = False
+        with self.assertRaises(ValidationError):
+            self.oficina_departamento.full_clean()
+
+    def test_agentes_inactivos_no_bloquean_la_baja(self):
+        self._agente(30000001, oficina=self.oficina_departamento, activo=False, jubilado=True)
+        self.oficina_departamento.activo = False
+        self.oficina_departamento.full_clean()
+
+    def test_baja_de_unidad_da_de_baja_su_oficina_y_registra_la_fecha(self):
+        self.departamento.activo = False
+        self.departamento.full_clean()
+        self.departamento.save()
+
+        self.oficina_departamento.refresh_from_db()
+        self.assertEqual(self.departamento.fecha_baja, date.today())
+        self.assertFalse(self.oficina_departamento.activo)
+
+        self.departamento.activo = True
+        self.departamento.save()
+        self.assertIsNone(self.departamento.fecha_baja)
+
+    def test_baja_de_unidad_con_dependientes_activos_se_rechaza(self):
+        self.direccion.activo = False
+        with self.assertRaises(ValidationError) as ctx:
+            self.direccion.full_clean()
+        self.assertIn("Departamento", ctx.exception.message_dict["activo"][0])
+
+    def test_no_se_puede_reactivar_bajo_un_padre_dado_de_baja(self):
+        self.departamento.activo = False
+        self.departamento.save()
+        self.direccion.activo = False
+        self.direccion.full_clean()
+        self.direccion.save()
+
+        self.departamento.activo = True
+        with self.assertRaises(ValidationError):
+            self.departamento.full_clean()
+
+    def test_no_se_asigna_un_agente_a_una_oficina_dada_de_baja(self):
+        self.oficina_direccion.activo = False
+        self.oficina_direccion.save()
+
+        agente = self._agente(30000001, oficina=self.oficina_departamento)
+        agente.oficina = self.oficina_direccion
+        with self.assertRaises(ValidationError) as ctx:
+            agente.full_clean()
+        self.assertIn("oficina", ctx.exception.message_dict)
+
+    def test_agente_que_ya_estaba_en_oficina_dada_de_baja_se_puede_editar(self):
+        jubilado = self._agente(30000001, oficina=self.oficina_direccion, activo=False, jubilado=True)
+        self.oficina_direccion.activo = False
+        self.oficina_direccion.save()
+
+        jubilado.agente_nombres = "Juan Carlos"
+        jubilado.clean()  # no levanta: la oficina no cambio
+
+    def test_widget_de_oficina_para_agentes_solo_ofrece_activas(self):
+        from personalizador.views.ajaxviews import oficinaactivawidget, oficinawidget
+        from personalizador.models import Oficina
+
+        self.oficina_direccion.activo = False
+        self.oficina_direccion.save()
+        activa = oficinaactivawidget(queryset=Oficina.objects.all()).get_queryset()
+        todas = oficinawidget(queryset=Oficina.objects.all()).get_queryset()
+        self.assertNotIn(self.oficina_direccion, activa)
+        self.assertIn(self.oficina_direccion, todas)
+
+    # --- reestructuracion ---
+
+    def test_reestructurar_mueve_agentes_y_da_de_baja_origen_y_su_unidad(self):
+        from personalizador.organigrama import reestructurar_oficinas
+
+        activo = self._agente(30000001, oficina=self.oficina_departamento)
+        jubilado = self._agente(30000002, oficina=self.oficina_departamento, activo=False, jubilado=True)
+        designado = self._agente(30000003, oficina=self.oficina_direccion, cargo_interno=self.oficina_departamento)
+        designado_al_destino = self._agente(30000004, oficina=self.oficina_gerencia_b, cargo_interno=self.oficina_departamento)
+
+        resultado = reestructurar_oficinas(
+            [self.oficina_departamento], self.oficina_gerencia_b,
+            motivo="Resolución 1234/2026", fecha=date(2026, 12, 1),
+        )
+
+        for a in (activo, jubilado, designado, designado_al_destino):
+            a.refresh_from_db()
+        self.oficina_departamento.refresh_from_db()
+        self.departamento.refresh_from_db()
+
+        self.assertEqual(activo.oficina, self.oficina_gerencia_b)
+        self.assertEqual(activo.agente_history.first().history_change_reason, "Resolución 1234/2026")
+        self.assertEqual(jubilado.oficina, self.oficina_departamento)
+        self.assertEqual(designado.oficina, self.oficina_direccion)
+        self.assertEqual(designado.cargo_interno, self.oficina_gerencia_b)
+        self.assertIsNone(designado_al_destino.cargo_interno)
+
+        self.assertFalse(self.oficina_departamento.activo)
+        self.assertEqual(self.oficina_departamento.fecha_baja, date(2026, 12, 1))
+        self.assertEqual(self.oficina_departamento.sucesora, self.oficina_gerencia_b)
+        self.assertFalse(self.departamento.activo)
+        self.assertEqual(resultado.unidades_dadas_de_baja, [self.departamento])
+
+    def test_reestructurar_informa_unidades_que_siguen_activas(self):
+        from personalizador.organigrama import reestructurar_oficinas
+
+        resultado = reestructurar_oficinas(
+            [self.oficina_direccion], self.oficina_gerencia_b, motivo="Res. 1/2026", fecha=date(2026, 12, 1),
+        )
+
+        self.direccion.refresh_from_db()
+        self.assertTrue(self.direccion.activo)
+        self.assertEqual(resultado.unidades_que_siguen_activas[0][0], self.direccion)
+
+    def test_reestructurar_rechaza_destino_inactivo_o_entre_los_origenes(self):
+        from personalizador.organigrama import reestructurar_oficinas
+
+        with self.assertRaises(ValidationError):
+            reestructurar_oficinas([self.oficina_direccion], self.oficina_direccion, motivo="x", fecha=date.today())
+        self.oficina_gerencia_b.activo = False
+        self.oficina_gerencia_b.save()
+        with self.assertRaises(ValidationError):
+            reestructurar_oficinas([self.oficina_direccion], self.oficina_gerencia_b, motivo="x", fecha=date.today())
+
+    def test_accion_del_admin(self):
+        from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+
+        agente = self._agente(30000001, oficina=self.oficina_departamento)
+        UserModel.objects.create_superuser(username="admin_org", password="pass1234!")
+        self.client.login(username="admin_org", password="pass1234!")
+        url = reverse("admin:personalizador_oficina_changelist")
+        datos = {"action": "reestructurar_oficinas", ACTION_CHECKBOX_NAME: [self.oficina_departamento.pk]}
+
+        preview = self.client.post(url, datos)
+        self.assertEqual(preview.status_code, 200)
+        self.assertContains(preview, str(agente))
+
+        respuesta = self.client.post(url, {
+            **datos, "aplicar": "1", "destino": self.oficina_gerencia_b.pk,
+            "motivo": "Resolución 99/2026", "fecha": "2026-12-01", "dar_de_baja_unidades": "on",
+        })
+        self.assertRedirects(respuesta, url)
+        agente.refresh_from_db()
+        self.assertEqual(agente.oficina, self.oficina_gerencia_b)
+
+
+class BajaDesdeFormularioTest(TestCase):
+    """El campo Activa de los formularios de unidades (fuera del admin)."""
+
+    def setUp(self):
+        from personalizador.models import Direccion, Directorio, Gerencia
+
+        self.directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=self.directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1")
+        self.Direccion = Direccion
+        UserModel.objects.create_superuser(username="admin_form", password="pass1234!")
+        self.client.login(username="admin_form", password="pass1234!")
+        self.url = reverse("personalizador:update-gerencia", args=[self.gerencia.pk])
+        self.datos = {"gerencia_directorio": self.directorio.pk, "gerencia_nombre": "Gerencia", "gerencia_cuof": "G-1"}
+
+    def test_el_formulario_muestra_activa(self):
+        self.assertContains(self.client.get(self.url), 'name="activo"')
+
+    def test_desmarcar_activa_da_de_baja(self):
+        respuesta = self.client.post(self.url, self.datos)
+        self.assertEqual(respuesta.status_code, 302)
+        self.gerencia.refresh_from_db()
+        self.assertFalse(self.gerencia.activo)
+        self.assertEqual(self.gerencia.fecha_baja, date.today())
+
+    def test_no_da_de_baja_con_dependientes_activos(self):
+        self.Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        respuesta = self.client.post(self.url, self.datos)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "No se puede dar de baja")
+        self.gerencia.refresh_from_db()
+        self.assertTrue(self.gerencia.activo)

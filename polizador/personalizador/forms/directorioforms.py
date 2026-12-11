@@ -1,5 +1,6 @@
 from django import forms
 from personalizador import models
+from core.widgets import DateHTMLWidget
 from personalizador.views.ajaxviews import agentewidget
 
 class DirectorioForm(forms.ModelForm):
@@ -13,6 +14,8 @@ class DirectorioForm(forms.ModelForm):
 			"directorio_autoridad_a_cargo_fk",
 			"directorio_cuof",
 			"directorio_ungi",
+			"activo",
+			"fecha_baja",
 		)
 		widgets = {
 			"directorio_nombre": forms.TextInput(attrs={"class": "form-control"}),
@@ -20,4 +23,6 @@ class DirectorioForm(forms.ModelForm):
 			"directorio_autoridad_a_cargo_fk": agentewidget(attrs={"class": "form-control customSelect2"}),
 			"directorio_cuof": forms.TextInput(attrs={"class": "form-control"}),
 			"directorio_ungi": forms.TextInput(attrs={"class": "form-control"}),
+			"activo": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+			"fecha_baja": DateHTMLWidget(attrs={"class": "form-control", "type": "date"}),
 		}

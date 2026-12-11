@@ -39,5 +39,14 @@
     <div class="form-group">
         {{form.departamento_responsabilidadprimaria.as_field_group}}
     </div>
+    <div class="row">
+        <div class="col-md-3">
+            {{form.activo.as_field_group}}
+        </div>
+        <div class="col-md-3">
+            {{form.fecha_baja.as_field_group}}
+        </div>
+        <div class="col-md-6 form-text">Para cerrar la unidad, desmarcá Activa en vez de eliminarla: así viáticos, licencias y el historial siguen apuntando a ella. Si queda vacía, la fecha de baja es hoy.</div>
+    </div>
     </div>
 </div>

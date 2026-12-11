@@ -14,11 +14,11 @@ def _mermaid_label(nombre, cuof=None, ungi=None):
 
 
 def _build_organigrama_mermaid():
-	directorios = {d.id: d for d in Directorio.objects.all()}
-	gerencias = {g.id: g for g in Gerencia.objects.all()}
-	direcciones = {r.id: r for r in Direccion.objects.select_related("direccion_gerencia", "direccion_directorio")}
+	directorios = {d.id: d for d in Directorio.objects.filter(activo=True)}
+	gerencias = {g.id: g for g in Gerencia.objects.filter(activo=True)}
+	direcciones = {r.id: r for r in Direccion.objects.filter(activo=True).select_related("direccion_gerencia", "direccion_directorio")}
 	departamentos = {
-		p.id: p for p in Departamento.objects.select_related(
+		p.id: p for p in Departamento.objects.filter(activo=True).select_related(
 			"departamento_direccion", "departamento_gerencia", "departamento_directorio",
 		)
 	}

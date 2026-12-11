@@ -3,7 +3,7 @@ from personalizador import models
 from personalizador.views.ajaxviews import (
 	generoagentewidget, tituloprofesionalmultiplewidget, categoriawidget,
 	denominacioncargowidget, apartadocargowidget, ceicwidget, grupocargowidget,
-	actividadespecificawidget, oficinawidget,
+	actividadespecificawidget, oficinaactivawidget,
 	resolucionagentewidget, decretoagentewidget, instrumentoagentewidget,
 )
 from django.forms import BaseInlineFormSet, inlineformset_factory
@@ -74,13 +74,13 @@ class AgenteForm(AddRelatedPermissionMixin, forms.ModelForm):
 			"porcentaje_bonificacion": forms.NumberInput(attrs={"class": "form-control"}),
 			"categoria": categoriawidget(attrs={"class": "form-control customSelect2"}),
 			"denominacion_cargo": denominacioncargowidget(attrs={"class": "form-control customSelect2"}),
-			"cargo_interno": oficinawidget(attrs={"class": "form-control customSelect2"}),
+			"cargo_interno": oficinaactivawidget(attrs={"class": "form-control customSelect2"}),
 			"apartado": apartadocargowidget(attrs={"class": "form-control customSelect2"}),
 			"ceic": ceicwidget(attrs={"class": "form-control customSelect2"}),
 			"grupo": grupocargowidget(attrs={"class": "form-control customSelect2"}),
 			"activdad_central": forms.TextInput(attrs={"class": "form-control"}),
 			"actividad_especifica": actividadespecificawidget(attrs={"class": "form-control customSelect2"}),
-			"oficina": oficinawidget(attrs={"class": "form-control customSelect2"}),
+			"oficina": oficinaactivawidget(attrs={"class": "form-control customSelect2"}),
 			"domicilio_direccion": forms.TextInput(attrs={"class": "form-control"}),
 			"domicilio_barrio": forms.TextInput(attrs={"class": "form-control"}),
 			"domicilio_localidad": localidadwidget(attrs={"class": "form-control customSelect2"}),

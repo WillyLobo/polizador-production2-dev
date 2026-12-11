@@ -44,19 +44,26 @@ class actividadespecificawidget(AddRelatedWidgetMixin, SmallCatalogWidgetMixin, 
     add_related_url_name = "personalizador:crear-actividadespecifica"
     search_fields = ["actividad_especifica_nombre__icontains"]
 
-class directoriowidget(AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+class SoloActivasWidgetMixin:
+    """Ofrece en la busqueda solo unidades del organigrama activas. El valor ya guardado
+    se sigue mostrando aunque este de baja: django-select2 renderiza la opcion elegida
+    desde el queryset del campo, no desde get_queryset()."""
+    def get_queryset(self):
+        return super().get_queryset().filter(activo=True)
+
+class directoriowidget(SoloActivasWidgetMixin, AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
     add_related_url_name = "personalizador:crear-directorio"
     search_fields = ["directorio_nombre__icontains"]
 
-class gerenciawidget(AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+class gerenciawidget(SoloActivasWidgetMixin, AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
     add_related_url_name = "personalizador:crear-gerencia"
     search_fields = ["gerencia_nombre__icontains"]
 
-class direccionwidget(AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+class direccionwidget(SoloActivasWidgetMixin, AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
     add_related_url_name = "personalizador:crear-direccion"
     search_fields = ["direccion_nombre__icontains"]
 
-class departamentowidget(AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+class departamentowidget(SoloActivasWidgetMixin, AddRelatedWidgetMixin, SmallCatalogWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
     add_related_url_name = "personalizador:crear-departamento"
     search_fields = ["departamento_nombre__icontains"]
 
@@ -68,6 +75,10 @@ class oficinawidget(AddRelatedWidgetMixin, LoginRequiredMixin, s2forms.ModelSele
         "cargo_direccion__direccion_nombre__icontains",
         "cargo_departamento__departamento_nombre__icontains",
     ]
+
+class oficinaactivawidget(SoloActivasWidgetMixin, oficinawidget):
+    """Para asignar oficina a un agente. oficinawidget (sin filtro) queda para los
+    filtros de reportes, donde las oficinas dadas de baja siguen siendo validas."""
 
 class InstrumentoNumeroSearchMixin:
     """Si el termino buscado tiene forma de numeracion ('940/32/2015', '1458/12'), filtra por
@@ -146,7 +157,7 @@ class OficinaGerenciaDependentWidgetMixin(SmallCatalogWidgetMixin):
             queryset = queryset.filter(gerencia_directorio_id=directorio_id)
         return super().filter_queryset(request, term, queryset)
 
-class oficina_gerenciawidget(OficinaGerenciaDependentWidgetMixin, AddRelatedWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+class oficina_gerenciawidget(SoloActivasWidgetMixin, OficinaGerenciaDependentWidgetMixin, AddRelatedWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
     add_related_url_name = "personalizador:crear-gerencia"
     search_fields = ["gerencia_nombre__icontains"]
 
@@ -167,7 +178,7 @@ class OficinaDireccionDependentWidgetMixin(SmallCatalogWidgetMixin):
             queryset = queryset.filter(direccion_directorio_id=directorio_id)
         return super().filter_queryset(request, term, queryset)
 
-class oficina_direccionwidget(OficinaDireccionDependentWidgetMixin, AddRelatedWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+class oficina_direccionwidget(SoloActivasWidgetMixin, OficinaDireccionDependentWidgetMixin, AddRelatedWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
     add_related_url_name = "personalizador:crear-direccion"
     search_fields = ["direccion_nombre__icontains"]
 
@@ -192,7 +203,7 @@ class OficinaDepartamentoDependentWidgetMixin(SmallCatalogWidgetMixin):
             queryset = queryset.filter(departamento_directorio_id=directorio_id)
         return super().filter_queryset(request, term, queryset)
 
-class oficina_departamentowidget(OficinaDepartamentoDependentWidgetMixin, AddRelatedWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
+class oficina_departamentowidget(SoloActivasWidgetMixin, OficinaDepartamentoDependentWidgetMixin, AddRelatedWidgetMixin, LoginRequiredMixin, s2forms.ModelSelect2Widget):
     add_related_url_name = "personalizador:crear-departamento"
     search_fields = ["departamento_nombre__icontains"]
 

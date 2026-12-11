@@ -703,7 +703,8 @@ class PersonalizadorSimpleDatatableTest(TestCase):
         assert data["recordsTotal"] == 1
         row = data["data"][0]
         assert row["agente_apellidos"] == "Gomez"
-        assert row["oficina"] == "Gerencia Test Comisionados"
+        # Oficina.save() completa el Directorio a partir de la Gerencia.
+        assert row["oficina"] == "Presidencia Test - Gerencia Test Comisionados"
         assert row["agente_personal_transitorio"] == "Sí"
 
         resp = self.client.get(

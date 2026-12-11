@@ -250,6 +250,13 @@ class Agente(models.Model):
         super().clean()
         if self.activo and self.bajas:
             raise ValidationError({"activo": f"Un agente activo no puede estar marcado como {', '.join(self.bajas).lower()}."})
+        # No se puede asignar una oficina dada de baja (si el agente ya estaba en ella, p. ej.
+        # un jubilado en una oficina que despues se cerro, se la deja como estaba).
+        anterior = Agente.objects.filter(pk=self.pk).values("oficina_id", "cargo_interno_id").first() if self.pk else {}
+        for campo in ("oficina", "cargo_interno"):
+            oficina = getattr(self, campo)
+            if oficina is not None and not oficina.activo and (anterior or {}).get(f"{campo}_id") != oficina.pk:
+                raise ValidationError({campo: f"La oficina '{oficina}' está dada de baja."})
 
     def __str__(self):
         if self.agente_personal_transitorio:
@@ -480,7 +487,120 @@ class ActividadEspecifica(models.Model):
     def __str__(self):
         return self.actividad_especifica_nombre
 
-class Oficina(models.Model):
+NIVELES_ORGANIGRAMA = ("directorio", "gerencia", "direccion", "departamento")
+MOTIVO_SINCRONIZACION = "Sincronización de jerarquía del organigrama"
+
+
+class UnidadOrganica(models.Model):
+    """Base de los niveles del organigrama (Directorio > Gerencia > Direccion >
+    Departamento) y de Oficina, el nodo del arbol al que se asignan los agentes.
+
+    Cuando cambia el organigrama las unidades no se eliminan: se dan de baja
+    (activo=False), para que viaticos, licencias, resoluciones y el historial de los
+    agentes sigan apuntando a la unidad que existia en ese momento. Una unidad dada de
+    baja no se ofrece al elegir oficina o dependencia."""
+    NIVEL = None  # uno de NIVELES_ORGANIGRAMA (None en Oficina)
+
+    activo = models.BooleanField("Activa", default=True)
+    fecha_baja = models.DateField("Fecha de baja", blank=True, null=True)
+
+    class Meta:
+        abstract = True
+
+    def unidad_padre(self):
+        """Unidad de la que depende directamente (la mas especifica cargada), o None."""
+        return None
+
+    def niveles(self):
+        """{nivel: unidad} de esta unidad y sus ancestros, siguiendo siempre el padre mas
+        especifico (ej. la Gerencia de un Departamento sale de su Direccion, no de la
+        copia guardada en el propio Departamento)."""
+        padre = self.unidad_padre()
+        niveles = padre.niveles() if padre else {}
+        niveles[self.NIVEL] = self
+        return niveles
+
+    def dependientes_directos(self):
+        """Querysets de las unidades que dependen directamente de esta."""
+        return []
+
+    def oficinas_propias(self):
+        """Oficinas cuyo nivel mas especifico es esta unidad."""
+        mas_especificos = NIVELES_ORGANIGRAMA[NIVELES_ORGANIGRAMA.index(self.NIVEL) + 1:]
+        return Oficina.objects.filter(
+            **{f"cargo_{self.NIVEL}": self},
+            **{f"cargo_{nivel}__isnull": True for nivel in mas_especificos},
+        )
+
+    def bloqueos_baja(self):
+        """Motivos por los que esta unidad todavia no se puede dar de baja."""
+        bloqueos = []
+        for queryset in self.dependientes_directos():
+            activas = list(queryset.filter(activo=True))
+            if activas:
+                bloqueos.append(
+                    f"{queryset.model._meta.verbose_name_plural.lower()} sin dar de baja "
+                    f"({', '.join(map(str, activas))})"
+                )
+        oficinas = self.oficinas_propias()
+        agentes = Agente.objects.filter(activo=True).filter(
+            Q(oficina__in=oficinas) | Q(cargo_interno__in=oficinas)
+        ).distinct().count()
+        if agentes:
+            bloqueos.append(f"{agentes} agente(s) activo(s) asignado(s)")
+        return bloqueos
+
+    def clean(self):
+        super().clean()
+        if self.activo:
+            padre = self.unidad_padre()
+            if padre is not None and not padre.activo:
+                raise ValidationError({
+                    "activo": f"No puede estar activa: {padre._meta.verbose_name.lower()} '{padre}' está de baja.",
+                })
+        elif self.pk:
+            bloqueos = self.bloqueos_baja()
+            if bloqueos:
+                raise ValidationError({
+                    "activo": f"No se puede dar de baja mientras tenga {'; '.join(bloqueos)}. "
+                    "Reasígnelos (acción 'Reestructurar' en Oficinas) o délos de baja primero.",
+                })
+
+    def save(self, *args, **kwargs):
+        if self.activo:
+            self.fecha_baja = None
+        elif not self.fecha_baja:
+            self.fecha_baja = timezone.localdate()
+        super().save(*args, **kwargs)
+        if not self.activo:
+            # Las oficinas de la unidad son solo su nodo en el arbol: se dan de baja con ella
+            # (clean() ya verifico que no tengan agentes activos).
+            for oficina in self.oficinas_propias().filter(activo=True):
+                oficina.activo = False
+                oficina.fecha_baja = self.fecha_baja
+                oficina.save()
+        self.sincronizar_dependientes()
+
+    def sincronizar_dependientes(self):
+        """Las Oficinas guardan copia de todos sus niveles (cargo_directorio, cargo_gerencia...)
+        para poder filtrar por cualquiera. Si esta unidad cambio de quien depende, actualiza
+        esa copia en las Oficinas que cuelgan de ella, en vez de tener que recrearlas."""
+        niveles = self.niveles()
+        ancestros = NIVELES_ORGANIGRAMA[:NIVELES_ORGANIGRAMA.index(self.NIVEL)]
+        if not ancestros:
+            return
+        desactualizada = Q()
+        for nivel in ancestros:
+            esperado = niveles.get(nivel)
+            if esperado is None:
+                desactualizada |= Q(**{f"cargo_{nivel}__isnull": False})
+            else:
+                desactualizada |= ~Q(**{f"cargo_{nivel}": esperado}) | Q(**{f"cargo_{nivel}__isnull": True})
+        for oficina in Oficina.objects.filter(desactualizada, **{f"cargo_{self.NIVEL}": self}):
+            oficina.sincronizar_jerarquia()
+
+
+class Oficina(UnidadOrganica):
     class Meta:
         verbose_name = "Oficina"
         verbose_name_plural = "Oficinas"
@@ -489,6 +609,11 @@ class Oficina(models.Model):
     cargo_gerencia = models.ForeignKey("Gerencia", on_delete=models.PROTECT, blank=True, null=True)
     cargo_direccion = models.ForeignKey("Direccion", on_delete=models.PROTECT, blank=True, null=True)
     cargo_departamento = models.ForeignKey("Departamento", on_delete=models.PROTECT, blank=True, null=True)
+    sucesora = models.ForeignKey(
+        "self", verbose_name="Reemplazada por", related_name="predecesoras",
+        on_delete=models.PROTECT, blank=True, null=True,
+        help_text="Oficina que absorbió a esta (y a sus agentes) cuando se la dio de baja.",
+    )
     cargos_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     cargos_history = HistoricalRecords()
 
@@ -500,47 +625,63 @@ class Oficina(models.Model):
         ]
         return " - ".join(parts) if parts else f"Oficina {self.pk}"
 
+    @property
+    def nodo(self):
+        """Unidad mas especifica elegida: la Oficina se ubica en ese punto del arbol."""
+        return self.cargo_departamento or self.cargo_direccion or self.cargo_gerencia or self.cargo_directorio
+
+    def unidad_padre(self):
+        return self.nodo
+
+    def oficinas_propias(self):
+        return Oficina.objects.filter(pk=self.pk)
+
+    def sincronizar_dependientes(self):
+        pass
+
+    def jerarquia_esperada(self):
+        """{nivel: unidad o None} derivado del nodo, para todos los niveles."""
+        nodo = self.nodo
+        niveles = nodo.niveles() if nodo else {}
+        return {nivel: niveles.get(nivel) for nivel in NIVELES_ORGANIGRAMA}
+
+    def sincronizar_jerarquia(self):
+        """Corrige los niveles copiados si no coinciden con el nodo. Devuelve si cambio algo."""
+        esperada = self.jerarquia_esperada()
+        if all(getattr(self, f"cargo_{nivel}_id") == (unidad.pk if unidad else None) for nivel, unidad in esperada.items()):
+            return False
+        self._change_reason = MOTIVO_SINCRONIZACION
+        self.save()
+        return True
+
     def clean(self):
         """Una Oficina es un nodo del arbol Directorio > Gerencia > Direccion > Departamento:
         se ubica en el nivel mas profundo que se le asigne (cargo_departamento, si no
         cargo_direccion, si no cargo_gerencia) y los niveles superiores se derivan de ese
         nodo en vez de elegirse por separado, para que no puedan quedar inconsistentes
         entre si (ej. una Direccion que en realidad depende de otra Gerencia)."""
+        nodo = self.nodo
+        if nodo is not None:
+            for nivel, esperado in self.jerarquia_esperada().items():
+                field_name = f"cargo_{nivel}"
+                actual_id = getattr(self, f"{field_name}_id")
+                if actual_id and actual_id != (esperado.pk if esperado else None):
+                    raise ValidationError({
+                        field_name: (
+                            f"No coincide con la jerarquia del nivel mas especifico elegido (deberia ser '{esperado}')."
+                            if esperado else f"'{nodo}' no depende de esta unidad: deje el campo vacío."
+                        )
+                    })
+                setattr(self, field_name, esperado)
         super().clean()
 
-        if self.cargo_departamento_id:
-            departamento = self.cargo_departamento
-            direccion = departamento.departamento_direccion
-            gerencia = departamento.departamento_gerencia or (direccion.direccion_gerencia if direccion else None)
-            directorio = (
-                departamento.departamento_directorio
-                or (gerencia.gerencia_directorio if gerencia else None)
-                or (direccion.direccion_directorio if direccion else None)
-            )
-        elif self.cargo_direccion_id:
-            direccion = self.cargo_direccion
-            gerencia = direccion.direccion_gerencia
-            directorio = direccion.direccion_directorio or (gerencia.gerencia_directorio if gerencia else None)
-        elif self.cargo_gerencia_id:
-            direccion = None
-            gerencia = self.cargo_gerencia
-            directorio = gerencia.gerencia_directorio
-        else:
-            direccion = gerencia = directorio = None
-
-        for field_name, expected in (
-            ("cargo_direccion", direccion),
-            ("cargo_gerencia", gerencia),
-            ("cargo_directorio", directorio),
-        ):
-            if expected is None:
-                continue
-            current_id = getattr(self, f"{field_name}_id")
-            if current_id and current_id != expected.id:
-                raise ValidationError({
-                    field_name: f"No coincide con la jerarquia del nivel mas especifico elegido (deberia ser '{expected}')."
-                })
-            setattr(self, field_name, expected)
+    def save(self, *args, **kwargs):
+        # Fuera de los formularios (imports, comandos, la API) tambien se deriva la jerarquia
+        # del nodo, igual que en clean().
+        if self.nodo is not None:
+            for nivel, unidad in self.jerarquia_esperada().items():
+                setattr(self, f"cargo_{nivel}", unidad)
+        super().save(*args, **kwargs)
 
 class CargoTipo(models.Model):
     class Meta:
@@ -555,7 +696,7 @@ class CargoTipo(models.Model):
     def __str__(self):
         return self.cargotipo
 
-class Directorio(models.Model):
+class Directorio(UnidadOrganica):
     class Meta:
         # Ej. Presidencia, Vocalia 1, Vocalia 2, etc.
         verbose_name = "Directorio"
@@ -569,10 +710,21 @@ class Directorio(models.Model):
     directorio_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     directorio_history = HistoricalRecords()
 
+    NIVEL = "directorio"
+
     def __str__(self):
         return self.directorio_nombre
 
-class Gerencia(models.Model):
+    def dependientes_directos(self):
+        return [
+            Gerencia.objects.filter(gerencia_directorio=self),
+            Direccion.objects.filter(direccion_directorio=self, direccion_gerencia__isnull=True),
+            Departamento.objects.filter(
+                departamento_directorio=self, departamento_gerencia__isnull=True, departamento_direccion__isnull=True,
+            ),
+        ]
+
+class Gerencia(UnidadOrganica):
     class Meta:
         verbose_name = "Gerencia"
         verbose_name_plural = "Gerencias"
@@ -587,10 +739,21 @@ class Gerencia(models.Model):
     gerencia_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     gerencia_history = HistoricalRecords()
 
+    NIVEL = "gerencia"
+
     def __str__(self):
         return self.gerencia_nombre
 
-class Direccion(models.Model):
+    def unidad_padre(self):
+        return self.gerencia_directorio
+
+    def dependientes_directos(self):
+        return [
+            Direccion.objects.filter(direccion_gerencia=self),
+            Departamento.objects.filter(departamento_gerencia=self, departamento_direccion__isnull=True),
+        ]
+
+class Direccion(UnidadOrganica):
     class Meta:
         verbose_name = "Dirección"
         verbose_name_plural = "Direcciones"
@@ -606,10 +769,29 @@ class Direccion(models.Model):
     direccion_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     direccion_history = HistoricalRecords()
 
+    NIVEL = "direccion"
+
     def __str__(self):
         return self.direccion_nombre
 
-class Departamento(models.Model):
+    def unidad_padre(self):
+        return self.direccion_gerencia or self.direccion_directorio
+
+    def dependientes_directos(self):
+        return [Departamento.objects.filter(departamento_direccion=self)]
+
+    def sincronizar_dependientes(self):
+        # Los Departamentos guardan copia de la Gerencia de su Direccion.
+        if self.direccion_gerencia_id:
+            desactualizados = Q(departamento_gerencia__isnull=True) | ~Q(departamento_gerencia_id=self.direccion_gerencia_id)
+        else:
+            desactualizados = Q(departamento_gerencia__isnull=False)
+        for departamento in Departamento.objects.filter(desactualizados, departamento_direccion=self):
+            departamento._change_reason = MOTIVO_SINCRONIZACION
+            departamento.save()
+        super().sincronizar_dependientes()
+
+class Departamento(UnidadOrganica):
     class Meta:
         verbose_name = "Departamento"
         verbose_name_plural = "Departamentos"
@@ -626,8 +808,19 @@ class Departamento(models.Model):
     departamento_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     departamento_history = HistoricalRecords()
 
+    NIVEL = "departamento"
+
     def __str__(self):
         return self.departamento_nombre
+
+    def unidad_padre(self):
+        return self.departamento_direccion or self.departamento_gerencia or self.departamento_directorio
+
+    def save(self, *args, **kwargs):
+        # departamento_gerencia es copia de la Gerencia de su Direccion (se usa para filtrar).
+        if self.departamento_direccion_id:
+            self.departamento_gerencia_id = self.departamento_direccion.direccion_gerencia_id
+        super().save(*args, **kwargs)
     
 class RepresentanteTecnico(models.Model):
     class Meta:

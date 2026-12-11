@@ -1,4 +1,9 @@
-from django.contrib import admin
+from django import forms
+from django.contrib import admin, messages
+from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+from django.core.exceptions import ValidationError
+from django.template.response import TemplateResponse
+from django.utils import timezone
 from import_export.admin import ImportExportMixin
 from simple_history.admin import SimpleHistoryAdmin
 from django.contrib.auth.admin import UserAdmin
@@ -135,14 +140,115 @@ class ActividadEspecificaAdmin(ImportExportMixin, SimpleHistoryAdmin):
     ordering = ["actividad_especifica_codigo"]
     search_fields = ["actividad_especifica_nombre", "actividad_especifica_codigo"]
 
-class OficinaAdmin(StrSelectRelatedAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
+class UnidadOrganicaAdminMixin:
+    """Admins del organigrama: las unidades dadas de baja se siguen listando (filtro
+    "Activa"), pero no se ofrecen en los autocompletes de otros formularios."""
+
+    def get_search_results(self, request, queryset, search_term):
+        queryset, may_have_duplicates = super().get_search_results(request, queryset, search_term)
+        if request.path.endswith("/autocomplete/"):
+            queryset = queryset.filter(activo=True)
+        return queryset, may_have_duplicates
+
+
+class ReestructurarOficinasForm(forms.Form):
+    destino = forms.ModelChoiceField(
+        label="Oficina de destino", queryset=Oficina.objects.none(),
+        help_text="Recibe a los agentes activos de las oficinas seleccionadas.",
+    )
+    motivo = forms.CharField(
+        label="Motivo / instrumento", max_length=100,
+        help_text="Queda en el historial de cada agente y oficina. Ej.: Resolución 1234/2026.",
+    )
+    fecha = forms.DateField(label="Fecha de baja", widget=forms.DateInput(attrs={"type": "date"}))
+    dar_de_baja_unidades = forms.BooleanField(
+        label="Dar de baja también la unidad del organigrama de cada oficina de origen, si queda vacía",
+        required=False, initial=True,
+    )
+
+    def __init__(self, *args, origenes, **kwargs):
+        super().__init__(*args, **kwargs)
+        destinos = (
+            Oficina.objects.filter(activo=True).exclude(pk__in=[o.pk for o in origenes])
+            .select_related("cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento")
+        )
+        self.fields["destino"].queryset = destinos
+        self.fields["destino"].choices = [("", "---------")] + sorted(
+            ((o.pk, str(o)) for o in destinos), key=lambda opcion: opcion[1]
+        )
+
+
+@admin.action(description="Reestructurar: mover agentes a otra oficina y dar de baja las seleccionadas")
+def reestructurar_oficinas(modeladmin, request, queryset):
+    from personalizador.organigrama import agentes_afectados, reestructurar_oficinas as reestructurar
+
+    origenes = list(queryset.select_related(
+        "cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento",
+    ))
+    inactivas = [o for o in origenes if not o.activo]
+    if inactivas:
+        modeladmin.message_user(
+            request, f"Ya están dadas de baja: {', '.join(map(str, inactivas))}.", messages.ERROR,
+        )
+        return None
+
+    if "aplicar" in request.POST:
+        form = ReestructurarOficinasForm(request.POST, origenes=origenes)
+        if form.is_valid():
+            try:
+                resultado = reestructurar(
+                    origenes, form.cleaned_data["destino"],
+                    motivo=form.cleaned_data["motivo"], fecha=form.cleaned_data["fecha"],
+                    dar_de_baja_unidades=form.cleaned_data["dar_de_baja_unidades"],
+                )
+            except ValidationError as e:
+                form.add_error(None, e)
+            else:
+                modeladmin.message_user(request, (
+                    f"Reestructuración aplicada: {len(resultado.agentes_movidos)} agente(s) y "
+                    f"{len(resultado.designaciones_movidas)} designación(es) temporal(es) movidos a "
+                    f"'{form.cleaned_data['destino']}'; {len(resultado.oficinas_dadas_de_baja)} oficina(s) dadas de baja."
+                ), messages.SUCCESS)
+                for unidad in resultado.unidades_dadas_de_baja:
+                    modeladmin.message_user(
+                        request, f"Dada de baja {unidad._meta.verbose_name.lower()} '{unidad}'.", messages.SUCCESS,
+                    )
+                for unidad, bloqueos in resultado.unidades_que_siguen_activas:
+                    modeladmin.message_user(request, (
+                        f"{unidad._meta.verbose_name} '{unidad}' sigue activa porque tiene {'; '.join(bloqueos)}."
+                    ), messages.WARNING)
+                return None
+    else:
+        form = ReestructurarOficinasForm(origenes=origenes, initial={"fecha": timezone.localdate()})
+
+    agentes = list(agentes_afectados(origenes))
+    ids = {o.pk for o in origenes}
+    return TemplateResponse(request, "admin/personalizador/oficina/reestructurar.html", {
+        **modeladmin.admin_site.each_context(request),
+        "title": "Reestructurar oficinas",
+        "opts": modeladmin.model._meta,
+        "form": form,
+        "origenes": origenes,
+        "agentes_habituales": [a for a in agentes if a.oficina_id in ids],
+        "agentes_designados": [a for a in agentes if a.cargo_interno_id in ids],
+        "seleccionados": [o.pk for o in origenes],
+        "action_checkbox_name": ACTION_CHECKBOX_NAME,
+    })
+
+
+class OficinaAdmin(UnidadOrganicaAdminMixin, StrSelectRelatedAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = OficinaResource
-    list_display = ["__str__", "cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento"]
+    list_display = ["__str__", "cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento", "activo", "fecha_baja", "sucesora"]
     str_select_related = ["cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento"]
+    list_select_related = [
+        "cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento",
+        "sucesora__cargo_directorio", "sucesora__cargo_gerencia", "sucesora__cargo_direccion", "sucesora__cargo_departamento",
+    ]
+    actions = [reestructurar_oficinas]
     ordering = ["cargo_directorio__directorio_nombre", "cargo_gerencia__gerencia_nombre", "cargo_direccion__direccion_nombre", "cargo_departamento__departamento_nombre"]
     search_fields = ["cargo_gerencia__gerencia_nombre", "cargo_direccion__direccion_nombre", "cargo_departamento__departamento_nombre"]
-    list_filter = ["cargo_gerencia"]
-    autocomplete_fields = ["cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento"]
+    list_filter = ["activo", "cargo_gerencia"]
+    autocomplete_fields = ["cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento", "sucesora"]
 
 class CargoTipoAdmin(ImportExportMixin, SimpleHistoryAdmin):
     resource_class = CargoTipoResource
@@ -150,39 +256,40 @@ class CargoTipoAdmin(ImportExportMixin, SimpleHistoryAdmin):
     ordering = ["cargotipo"]
     search_fields = ["cargotipo"]
 
-class DirectorioAdmin(ImportExportMixin, SimpleHistoryAdmin):
+class DirectorioAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = DirectorioResource
-    list_display = ["directorio_nombre", "directorio_autoridad_a_cargo_fk", "directorio_cuof"]
+    list_display = ["directorio_nombre", "directorio_autoridad_a_cargo_fk", "directorio_cuof", "activo"]
+    list_filter = ["activo"]
     list_select_related = ["directorio_autoridad_a_cargo_fk"]
     ordering = ["directorio_nombre"]
     search_fields = ["directorio_nombre"]
     autocomplete_fields = ["directorio_autoridad_a_cargo_fk"]
 
-class GerenciaAdmin(ImportExportMixin, SimpleHistoryAdmin):
+class GerenciaAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = GerenciaResource
-    list_display = ["gerencia_nombre", "gerencia_directorio", "gerencia_autoridad_a_cargo_fk", "gerencia_cuof"]
+    list_display = ["gerencia_nombre", "gerencia_directorio", "gerencia_autoridad_a_cargo_fk", "gerencia_cuof", "activo"]
     list_select_related = ["gerencia_directorio", "gerencia_autoridad_a_cargo_fk"]
     ordering = ["gerencia_nombre"]
     search_fields = ["gerencia_nombre"]
-    list_filter = ["gerencia_directorio"]
+    list_filter = ["activo", "gerencia_directorio"]
     autocomplete_fields = ["gerencia_directorio", "gerencia_autoridad_a_cargo_fk"]
 
-class DireccionAdmin(ImportExportMixin, SimpleHistoryAdmin):
+class DireccionAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = DireccionResource
-    list_display = ["direccion_nombre", "direccion_directorio", "direccion_gerencia", "direccion_autoridad_a_cargo_fk", "direccion_cuof"]
+    list_display = ["direccion_nombre", "direccion_directorio", "direccion_gerencia", "direccion_autoridad_a_cargo_fk", "direccion_cuof", "activo"]
     list_select_related = ["direccion_directorio", "direccion_gerencia", "direccion_autoridad_a_cargo_fk"]
     ordering = ["direccion_nombre"]
     search_fields = ["direccion_nombre"]
-    list_filter = ["direccion_gerencia"]
+    list_filter = ["activo", "direccion_gerencia"]
     autocomplete_fields = ["direccion_directorio", "direccion_gerencia", "direccion_autoridad_a_cargo_fk"]
 
-class DepartamentoAdmin(ImportExportMixin, SimpleHistoryAdmin):
+class DepartamentoAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = DepartamentoResource
-    list_display = ["departamento_nombre", "departamento_direccion", "departamento_autoridad_a_cargo_fk", "departamento_cuof"]
+    list_display = ["departamento_nombre", "departamento_direccion", "departamento_autoridad_a_cargo_fk", "departamento_cuof", "activo"]
     list_select_related = ["departamento_direccion", "departamento_autoridad_a_cargo_fk"]
     ordering = ["departamento_nombre"]
     search_fields = ["departamento_nombre"]
-    list_filter = ["departamento_gerencia", "departamento_direccion"]
+    list_filter = ["activo", "departamento_gerencia", "departamento_direccion"]
     autocomplete_fields = ["departamento_directorio", "departamento_gerencia", "departamento_direccion", "departamento_autoridad_a_cargo_fk"]
 
 class RepresentanteTecnicoAdmin(StrSelectRelatedAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
