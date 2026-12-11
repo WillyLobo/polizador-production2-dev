@@ -1526,7 +1526,7 @@ class CorteLicencia(models.Model):
 
         if (self.cortelicencia_fecha_reintegro and self.cortelicencia_fecha_vencimiento
                 and self.cortelicencia_fecha_vencimiento <= self.cortelicencia_fecha_reintegro):
-            raise ValidationError({"cortelicencia_fecha_vencimiento": "Debe ser posterior a la fecha de reintegro."})
+            raise ValidationError({"cortelicencia_fecha_vencimiento": "Debe ser posterior a la fecha hasta del corte."})
 
     @property
     def dias_usados_saldo(self):
