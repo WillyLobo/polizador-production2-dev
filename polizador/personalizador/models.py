@@ -571,7 +571,12 @@ class UnidadOrganica(models.Model):
             self.fecha_baja = None
         elif not self.fecha_baja:
             self.fecha_baja = timezone.localdate()
+        creada = self._state.adding
         super().save(*args, **kwargs)
+        if creada and self.NIVEL and not self.oficinas_propias().exists():
+            # Toda unidad tiene su Oficina (el nodo al que se asignan agentes): se crea con
+            # ella, en vez de tener que crearla aparte o correr crear_oficinas.
+            Oficina.objects.create(**{f"cargo_{self.NIVEL}": self}, activo=self.activo)
         if not self.activo:
             # Las oficinas de la unidad son solo su nodo en el arbol: se dan de baja con ella
             # (clean() ya verifico que no tengan agentes activos).
@@ -580,6 +585,26 @@ class UnidadOrganica(models.Model):
                 oficina.fecha_baja = self.fecha_baja
                 oficina.save()
         self.sincronizar_dependientes()
+
+    def oficina_principal(self):
+        """La Oficina activa de esta unidad (la mas antigua, si por error hubiera mas de una)."""
+        return self.oficinas_propias().filter(activo=True).order_by("pk").first()
+
+    def designaciones(self):
+        """Designaciones de autoridad de esta unidad, de la mas reciente a la mas antigua."""
+        return DesignacionAutoridad.objects.filter(**{f"designacion_{self.NIVEL}": self}).order_by(
+            "-designacion_desde", "-pk",
+        )
+
+    def designacion_vigente(self):
+        return self.designaciones().filter(designacion_hasta__isnull=True).first()
+
+    def autoridad_en(self, fecha):
+        """Agente a cargo de la unidad en `fecha` (para firmas de documentos de esa fecha)."""
+        designacion = self.designaciones().filter(
+            Q(designacion_hasta__isnull=True) | Q(designacion_hasta__gte=fecha), designacion_desde__lte=fecha,
+        ).select_related("designacion_agente").first()
+        return designacion.designacion_agente if designacion else None
 
     def sincronizar_dependientes(self):
         """Las Oficinas guardan copia de todos sus niveles (cargo_directorio, cargo_gerencia...)
@@ -822,6 +847,77 @@ class Departamento(UnidadOrganica):
             self.departamento_gerencia_id = self.departamento_direccion.direccion_gerencia_id
         super().save(*args, **kwargs)
     
+class DesignacionAutoridad(models.Model):
+    """Designacion de un agente a cargo de una unidad del organigrama (Directorio, Gerencia,
+    Direccion o Departamento), con el instrumento que la dispuso.
+
+    Una designacion sigue vigente hasta que se designa a otra persona en la misma unidad: ahi
+    se cierra sola (designacion_hasta). Los instrumentos no suelen fijar un plazo, por eso no
+    se carga una fecha de fin. La designacion vigente se copia en el campo *_autoridad_a_cargo_fk
+    (y en el texto *_autoridad_a_cargo) de la unidad, que es lo que leen las firmas de
+    certificados y resoluciones. Se crean con personalizador.organigrama.designar_autoridad."""
+
+    CARACTER_TITULAR = "TIT"
+    CARACTER_INTERINO = "INT"
+    CARACTER_A_CARGO = "ACA"
+    CARACTER_CHOICES = [
+        (CARACTER_TITULAR, "Titular"),
+        (CARACTER_INTERINO, "Interino"),
+        (CARACTER_A_CARGO, "A cargo"),
+    ]
+
+    class Meta:
+        verbose_name = "Designación de autoridad"
+        verbose_name_plural = "Designaciones de autoridad"
+        ordering = ("-designacion_desde", "-pk")
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(designacion_directorio__isnull=False, designacion_gerencia__isnull=True, designacion_direccion__isnull=True, designacion_departamento__isnull=True)
+                    | Q(designacion_directorio__isnull=True, designacion_gerencia__isnull=False, designacion_direccion__isnull=True, designacion_departamento__isnull=True)
+                    | Q(designacion_directorio__isnull=True, designacion_gerencia__isnull=True, designacion_direccion__isnull=False, designacion_departamento__isnull=True)
+                    | Q(designacion_directorio__isnull=True, designacion_gerencia__isnull=True, designacion_direccion__isnull=True, designacion_departamento__isnull=False)
+                ),
+                name="designacionautoridad_una_sola_unidad",
+            ),
+            models.CheckConstraint(
+                condition=Q(designacion_resolucion__isnull=True) | Q(designacion_decreto__isnull=True),
+                name="designacionautoridad_un_solo_instrumento",
+            ),
+        ]
+
+    designacion_directorio = models.ForeignKey("Directorio", verbose_name="Directorio", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_gerencia = models.ForeignKey("Gerencia", verbose_name="Gerencia", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_direccion = models.ForeignKey("Direccion", verbose_name="Dirección", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_departamento = models.ForeignKey("Departamento", verbose_name="Departamento", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_agente = models.ForeignKey("Agente", verbose_name="Agente", related_name="designaciones_autoridad", on_delete=models.PROTECT)
+    designacion_caracter = models.CharField("Carácter", max_length=3, choices=CARACTER_CHOICES, default=CARACTER_TITULAR)
+    designacion_desde = models.DateField("Desde")
+    designacion_hasta = models.DateField("Hasta", blank=True, null=True, editable=False, help_text="Se completa sola al designar a otra persona en la unidad.")
+    designacion_resolucion = models.ForeignKey("secretariador.InstrumentosLegalesResoluciones", verbose_name="Resolución", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_decreto = models.ForeignKey("secretariador.InstrumentosLegalesDecretos", verbose_name="Decreto", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_observaciones = models.TextField("Observaciones", blank=True, default="")
+    designacion_importada = models.BooleanField(
+        "Importada", default=False, editable=False,
+        help_text="Creada a partir de la autoridad que ya estaba cargada; la fecha desde es aproximada (sale del historial).",
+    )
+    designacion_uuid = models.UUIDField(default=compat.uuid7, editable=False)
+    designacion_history = HistoricalRecords()
+
+    NIVELES = ("directorio", "gerencia", "direccion", "departamento")
+
+    @property
+    def unidad(self):
+        return next((getattr(self, f"designacion_{n}") for n in self.NIVELES if getattr(self, f"designacion_{n}_id")), None)
+
+    @property
+    def instrumento(self):
+        return self.designacion_resolucion or self.designacion_decreto
+
+    def __str__(self):
+        return f"{self.designacion_agente} - {self.get_designacion_caracter_display()} de {self.unidad} desde {self.designacion_desde:%d/%m/%Y}"
+
+
 class RepresentanteTecnico(models.Model):
     class Meta:
         verbose_name = "Representante Técnico"

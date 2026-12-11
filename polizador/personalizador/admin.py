@@ -236,6 +236,82 @@ def reestructurar_oficinas(modeladmin, request, queryset):
     })
 
 
+class DesignacionAutoridadInline(admin.TabularInline):
+    """Solo lectura: las designaciones se cargan desde "Designaciones de autoridad"."""
+    model = DesignacionAutoridad
+    extra = 0
+    max_num = 0
+    can_delete = False
+    fields = ["designacion_agente", "designacion_caracter", "designacion_desde", "designacion_hasta", "designacion_resolucion", "designacion_decreto"]
+    readonly_fields = fields
+    show_change_link = True
+
+
+class DesignacionAutoridadAdminForm(forms.ModelForm):
+    class Meta:
+        model = DesignacionAutoridad
+        fields = "__all__"
+
+    def clean(self):
+        from personalizador.organigrama import validar_designacion
+
+        datos = super().clean()
+        if self.instance.pk:
+            return datos
+        unidades = [datos.get(f"designacion_{n}") for n in DesignacionAutoridad.NIVELES]
+        unidades = [u for u in unidades if u is not None]
+        if len(unidades) != 1:
+            raise ValidationError("Elija exactamente una unidad (directorio, gerencia, dirección o departamento).")
+        if datos.get("designacion_agente") and datos.get("designacion_desde"):
+            validar_designacion(
+                unidades[0], datos["designacion_agente"], desde=datos["designacion_desde"],
+                resolucion=datos.get("designacion_resolucion"), decreto=datos.get("designacion_decreto"),
+            )
+        return datos
+
+
+class DesignacionAutoridadAdmin(SimpleHistoryAdmin):
+    """Alta de designaciones con personalizador.organigrama.designar_autoridad: cierra la
+    anterior, actualiza la autoridad a cargo de la unidad y la designacion temporal del
+    agente. Una designacion ya cargada solo admite corregir instrumento y observaciones."""
+    form = DesignacionAutoridadAdminForm
+    list_display = ["designacion_agente", "designacion_caracter", "unidad", "designacion_desde", "designacion_hasta", "designacion_importada"]
+    list_select_related = ["designacion_agente", "designacion_directorio", "designacion_gerencia", "designacion_direccion", "designacion_departamento"]
+    list_filter = ["designacion_caracter", "designacion_importada", ("designacion_hasta", admin.EmptyFieldListFilter)]
+    search_fields = [
+        "designacion_agente__agente_apellidos", "designacion_agente__agente_nombres",
+        "designacion_directorio__directorio_nombre", "designacion_gerencia__gerencia_nombre",
+        "designacion_direccion__direccion_nombre", "designacion_departamento__departamento_nombre",
+    ]
+    autocomplete_fields = ["designacion_directorio", "designacion_gerencia", "designacion_direccion", "designacion_departamento", "designacion_agente"]
+    raw_id_fields = ["designacion_resolucion", "designacion_decreto"]
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is None:
+            return []
+        return [
+            "designacion_directorio", "designacion_gerencia", "designacion_direccion", "designacion_departamento",
+            "designacion_agente", "designacion_caracter", "designacion_desde", "designacion_hasta", "designacion_importada",
+        ]
+
+    def has_delete_permission(self, request, obj=None):
+        # Borrar la vigente dejaria la unidad con una autoridad que ya no figura en ningun lado.
+        return False
+
+    def save_model(self, request, obj, form, change):
+        if change:
+            return super().save_model(request, obj, form, change)
+        from personalizador.organigrama import designar_autoridad
+
+        designada = designar_autoridad(
+            obj.unidad, obj.designacion_agente, caracter=obj.designacion_caracter, desde=obj.designacion_desde,
+            resolucion=obj.designacion_resolucion, decreto=obj.designacion_decreto,
+            observaciones=obj.designacion_observaciones,
+        )
+        obj.pk = designada.pk
+        obj._state.adding = False
+
+
 class OficinaAdmin(UnidadOrganicaAdminMixin, StrSelectRelatedAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = OficinaResource
     list_display = ["__str__", "cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento", "activo", "fecha_baja", "sucesora"]
@@ -263,7 +339,8 @@ class DirectorioAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistory
     list_select_related = ["directorio_autoridad_a_cargo_fk"]
     ordering = ["directorio_nombre"]
     search_fields = ["directorio_nombre"]
-    autocomplete_fields = ["directorio_autoridad_a_cargo_fk"]
+    readonly_fields = ["directorio_autoridad_a_cargo", "directorio_autoridad_a_cargo_fk"]
+    inlines = [DesignacionAutoridadInline]
 
 class GerenciaAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = GerenciaResource
@@ -272,7 +349,9 @@ class GerenciaAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAd
     ordering = ["gerencia_nombre"]
     search_fields = ["gerencia_nombre"]
     list_filter = ["activo", "gerencia_directorio"]
-    autocomplete_fields = ["gerencia_directorio", "gerencia_autoridad_a_cargo_fk"]
+    autocomplete_fields = ["gerencia_directorio"]
+    readonly_fields = ["gerencia_autoridad_a_cargo", "gerencia_autoridad_a_cargo_fk"]
+    inlines = [DesignacionAutoridadInline]
 
 class DireccionAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = DireccionResource
@@ -281,7 +360,9 @@ class DireccionAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryA
     ordering = ["direccion_nombre"]
     search_fields = ["direccion_nombre"]
     list_filter = ["activo", "direccion_gerencia"]
-    autocomplete_fields = ["direccion_directorio", "direccion_gerencia", "direccion_autoridad_a_cargo_fk"]
+    autocomplete_fields = ["direccion_directorio", "direccion_gerencia"]
+    readonly_fields = ["direccion_autoridad_a_cargo", "direccion_autoridad_a_cargo_fk"]
+    inlines = [DesignacionAutoridadInline]
 
 class DepartamentoAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = DepartamentoResource
@@ -290,7 +371,9 @@ class DepartamentoAdmin(UnidadOrganicaAdminMixin, ImportExportMixin, SimpleHisto
     ordering = ["departamento_nombre"]
     search_fields = ["departamento_nombre"]
     list_filter = ["activo", "departamento_gerencia", "departamento_direccion"]
-    autocomplete_fields = ["departamento_directorio", "departamento_gerencia", "departamento_direccion", "departamento_autoridad_a_cargo_fk"]
+    autocomplete_fields = ["departamento_directorio", "departamento_gerencia", "departamento_direccion"]
+    readonly_fields = ["departamento_autoridad_a_cargo", "departamento_autoridad_a_cargo_fk"]
+    inlines = [DesignacionAutoridadInline]
 
 class RepresentanteTecnicoAdmin(StrSelectRelatedAdminMixin, ImportExportMixin, SimpleHistoryAdmin):
     resource_class = RepresentanteTecnicoResource
@@ -354,6 +437,7 @@ admin.site.register(CEIC, CEICAdmin)
 admin.site.register(GrupoCargo, GrupoCargoAdmin)
 admin.site.register(ActividadEspecifica, ActividadEspecificaAdmin)
 admin.site.register(Oficina, OficinaAdmin)
+admin.site.register(DesignacionAutoridad, DesignacionAutoridadAdmin)
 admin.site.register(CargoTipo, CargoTipoAdmin)
 admin.site.register(Directorio, DirectorioAdmin)
 admin.site.register(Gerencia, GerenciaAdmin)

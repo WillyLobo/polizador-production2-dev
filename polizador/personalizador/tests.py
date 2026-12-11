@@ -1347,7 +1347,7 @@ class EstructuraOrganicaProtegidaTest(TestCase):
         self.departamento = Departamento.objects.create(
             departamento_direccion=self.direccion, departamento_nombre="Departamento", departamento_cuof="DE-1",
         )
-        self.oficina = Oficina.objects.create(cargo_departamento=self.departamento)
+        self.oficina = self.departamento.oficina_principal()
 
     def _agente(self, **kwargs):
         return Agente.objects.create(
@@ -1411,9 +1411,10 @@ class OrganigramaBajaYReestructuracionTest(TestCase):
             departamento_direccion=self.direccion, departamento_gerencia=self.gerencia_a,
             departamento_nombre="Departamento", departamento_cuof="DE-1",
         )
-        self.oficina_departamento = Oficina.objects.create(cargo_departamento=self.departamento)
-        self.oficina_direccion = Oficina.objects.create(cargo_direccion=self.direccion)
-        self.oficina_gerencia_b = Oficina.objects.create(cargo_gerencia=self.gerencia_b)
+        # Cada unidad crea su Oficina al guardarse.
+        self.oficina_departamento = self.departamento.oficina_principal()
+        self.oficina_direccion = self.direccion.oficina_principal()
+        self.oficina_gerencia_b = self.gerencia_b.oficina_principal()
 
     def _agente(self, dni, **kwargs):
         return Agente.objects.create(
@@ -1648,3 +1649,132 @@ class BajaDesdeFormularioTest(TestCase):
         self.assertContains(respuesta, "No se puede dar de baja")
         self.gerencia.refresh_from_db()
         self.assertTrue(self.gerencia.activo)
+
+
+class DesignacionAutoridadTest(TestCase):
+    """Alta automatica de la Oficina de cada unidad y designaciones de autoridad."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=self.directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.Departamento = Departamento
+        self.oficina_gerencia = self.gerencia.oficina_principal()
+        self.oficina_direccion = self.direccion.oficina_principal()
+
+    def _agente(self, dni, apellido, oficina):
+        return Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos=apellido, sexo=self.genero,
+            dni=dni, cuil=f"27{dni}4", oficina=oficina,
+        )
+
+    def _designar(self, agente, caracter="TIT", desde=date(2026, 1, 1), unidad=None):
+        from personalizador.organigrama import designar_autoridad
+
+        return designar_autoridad(unidad or self.direccion, agente, caracter=caracter, desde=desde)
+
+    # --- Oficina automatica ---
+
+    def test_crear_unidad_crea_su_oficina(self):
+        departamento = self.Departamento.objects.create(
+            departamento_direccion=self.direccion, departamento_nombre="Nuevo", departamento_cuof="DE-9",
+        )
+        oficinas = departamento.oficinas_propias()
+        self.assertEqual(oficinas.count(), 1)
+        self.assertEqual(oficinas.get().cargo_gerencia, self.gerencia)
+
+        departamento.departamento_nombre = "Renombrado"
+        departamento.save()
+        self.assertEqual(departamento.oficinas_propias().count(), 1)
+
+    # --- designaciones ---
+
+    def test_designar_actualiza_la_autoridad_de_la_unidad(self):
+        agente = self._agente(30000001, "Gomez", self.oficina_direccion)
+        designacion = self._designar(agente)
+
+        self.direccion.refresh_from_db()
+        self.assertEqual(self.direccion.direccion_autoridad_a_cargo_fk, agente)
+        self.assertEqual(self.direccion.direccion_autoridad_a_cargo, "Gomez, Ana")
+        self.assertEqual(self.direccion.designacion_vigente(), designacion)
+        self.assertEqual(designacion.unidad, self.direccion)
+
+    def test_nueva_designacion_cierra_la_anterior_y_autoridad_en_fecha(self):
+        primera = self._agente(30000001, "Gomez", self.oficina_direccion)
+        segunda = self._agente(30000002, "Lopez", self.oficina_direccion)
+        anterior = self._designar(primera, desde=date(2026, 1, 1))
+        self._designar(segunda, desde=date(2026, 6, 1))
+
+        anterior.refresh_from_db()
+        self.assertEqual(anterior.designacion_hasta, date(2026, 5, 31))
+        self.assertEqual(self.direccion.autoridad_en(date(2026, 3, 1)), primera)
+        self.assertEqual(self.direccion.autoridad_en(date(2026, 6, 1)), segunda)
+        self.assertIsNone(self.direccion.autoridad_en(date(2025, 12, 31)))
+
+    def test_designacion_anterior_a_la_vigente_se_rechaza(self):
+        primera = self._agente(30000001, "Gomez", self.oficina_direccion)
+        segunda = self._agente(30000002, "Lopez", self.oficina_direccion)
+        self._designar(primera, desde=date(2026, 6, 1))
+        with self.assertRaises(ValidationError):
+            self._designar(segunda, desde=date(2026, 6, 1))
+
+    def test_no_se_designa_un_agente_inactivo(self):
+        agente = self._agente(30000001, "Gomez", self.oficina_direccion)
+        agente.activo = False
+        agente.save()
+        with self.assertRaises(ValidationError):
+            self._designar(agente)
+
+    def test_interino_de_otra_oficina_recibe_designacion_temporal_y_la_pierde_al_ser_reemplazado(self):
+        interino = self._agente(30000001, "Gomez", self.oficina_gerencia)
+        self._designar(interino, caracter="INT", desde=date(2026, 1, 1))
+        interino.refresh_from_db()
+        self.assertEqual(interino.cargo_interno, self.oficina_direccion)
+
+        titular = self._agente(30000002, "Lopez", self.oficina_direccion)
+        self._designar(titular, desde=date(2026, 6, 1))
+        interino.refresh_from_db()
+        titular.refresh_from_db()
+        self.assertIsNone(interino.cargo_interno)
+        self.assertIsNone(titular.cargo_interno)
+
+    def test_interino_de_la_misma_oficina_no_recibe_designacion_temporal(self):
+        agente = self._agente(30000001, "Gomez", self.oficina_direccion)
+        self._designar(agente, caracter="ACA")
+        agente.refresh_from_db()
+        self.assertIsNone(agente.cargo_interno)
+
+    def test_admin_alta_de_designacion(self):
+        agente = self._agente(30000001, "Gomez", self.oficina_direccion)
+        UserModel.objects.create_superuser(username="admin_desig", password="pass1234!")
+        self.client.login(username="admin_desig", password="pass1234!")
+        respuesta = self.client.post(reverse("admin:personalizador_designacionautoridad_add"), {
+            "designacion_gerencia": self.gerencia.pk, "designacion_agente": agente.pk,
+            "designacion_caracter": "TIT", "designacion_desde": "2026-01-01", "designacion_observaciones": "",
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.gerencia.refresh_from_db()
+        self.assertEqual(self.gerencia.gerencia_autoridad_a_cargo_fk, agente)
+
+    def test_admin_rechaza_designacion_sin_unidad(self):
+        agente = self._agente(30000001, "Gomez", self.oficina_direccion)
+        UserModel.objects.create_superuser(username="admin_desig", password="pass1234!")
+        self.client.login(username="admin_desig", password="pass1234!")
+        respuesta = self.client.post(reverse("admin:personalizador_designacionautoridad_add"), {
+            "designacion_agente": agente.pk, "designacion_caracter": "TIT",
+            "designacion_desde": "2026-01-01", "designacion_observaciones": "",
+        })
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "Elija exactamente una unidad")
+
+    def test_formulario_de_unidad_muestra_la_autoridad_sin_editarla(self):
+        agente = self._agente(30000001, "Gomez", self.oficina_direccion)
+        self._designar(agente, unidad=self.gerencia)
+        UserModel.objects.create_superuser(username="admin_desig", password="pass1234!")
+        self.client.login(username="admin_desig", password="pass1234!")
+        respuesta = self.client.get(reverse("personalizador:update-gerencia", args=[self.gerencia.pk]))
+        self.assertNotContains(respuesta, 'name="gerencia_autoridad_a_cargo_fk"')
+        self.assertContains(respuesta, agente.agente_nombreyapellido)

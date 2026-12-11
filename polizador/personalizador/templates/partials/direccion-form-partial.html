@@ -17,14 +17,13 @@
             {{form.direccion_gerencia.as_field_group}}
         </div>
     </div>
-    <div class="row">
-        <div class="col-md-6">
-            {{form.direccion_autoridad_a_cargo.as_field_group}}
-        </div>
-        <div class="col-md-6">
-            {{form.direccion_autoridad_a_cargo_fk.as_field_group}}
-        </div>
+    {% if form.instance.pk %}
+    <div class="mb-2">
+        <span class="form-label">Autoridad a cargo:</span>
+        {{ form.instance.direccion_autoridad_a_cargo_fk.agente_nombreyapellido|default:"vacante" }}
+        <div class="form-text">Se asigna con una designación (resolución o decreto), no desde este formulario.</div>
     </div>
+    {% endif %}
     <div class="row">
         <div class="col-md-6">
             {{form.direccion_cuof.as_field_group}}
