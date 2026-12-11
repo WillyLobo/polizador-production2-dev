@@ -1326,3 +1326,69 @@ class LicenciaResolucionPresidenciaTest(TestCase):
         self.assertTrue(form.fields["licenciapermiso_cantidad"].disabled)
         self.assertTrue(form.fields["licenciapermiso_actuacion_numero"].disabled)
         self.assertFalse(form.fields["licenciapermiso_motivo"].disabled)
+
+
+class EstructuraOrganicaProtegidaTest(TestCase):
+    """Eliminar una unidad del organigrama no debe arrastrar agentes ni otras unidades:
+    los FK de la jerarquia y Agente.oficina/cargo_interno son PROTECT, y la autoridad a
+    cargo es SET_NULL (dar de baja al agente no borra la unidad que dirige)."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia, Oficina
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(
+            gerencia_directorio=self.directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1",
+        )
+        self.direccion = Direccion.objects.create(
+            direccion_gerencia=self.gerencia, direccion_nombre="Direccion", direccion_cuof="DI-1",
+        )
+        self.departamento = Departamento.objects.create(
+            departamento_direccion=self.direccion, departamento_nombre="Departamento", departamento_cuof="DE-1",
+        )
+        self.oficina = Oficina.objects.create(cargo_departamento=self.departamento)
+
+    def _agente(self, **kwargs):
+        return Agente.objects.create(
+            agente_nombres="Juan", agente_apellidos="Perez",
+            sexo=self.genero, dni=30111222, cuil="20301112223", **kwargs,
+        )
+
+    def test_no_se_puede_eliminar_oficina_con_agentes(self):
+        from django.db.models import ProtectedError
+
+        agente = self._agente(oficina=self.oficina)
+        with self.assertRaises(ProtectedError):
+            self.oficina.delete()
+        self.assertTrue(Agente.objects.filter(pk=agente.pk).exists())
+
+    def test_no_se_puede_eliminar_oficina_con_designacion_temporal(self):
+        from django.db.models import ProtectedError
+
+        self._agente(cargo_interno=self.oficina)
+        with self.assertRaises(ProtectedError):
+            self.oficina.delete()
+
+    def test_oficina_sin_agentes_se_elimina(self):
+        from personalizador.models import Oficina
+
+        self.oficina.delete()
+        self.assertFalse(Oficina.objects.filter(pk=self.oficina.pk).exists())
+
+    def test_no_se_puede_eliminar_unidad_con_dependencias(self):
+        from django.db.models import ProtectedError
+
+        for unidad in (self.departamento, self.direccion, self.gerencia, self.directorio):
+            with self.subTest(unidad=type(unidad).__name__), self.assertRaises(ProtectedError):
+                unidad.delete()
+
+    def test_eliminar_autoridad_a_cargo_no_elimina_la_unidad(self):
+        agente = self._agente()
+        self.gerencia.gerencia_autoridad_a_cargo_fk = agente
+        self.gerencia.save()
+
+        agente.delete()
+
+        self.gerencia.refresh_from_db()
+        self.assertIsNone(self.gerencia.gerencia_autoridad_a_cargo_fk)

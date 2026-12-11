@@ -138,7 +138,7 @@ class Agente(models.Model):
     denominacion_cargo = models.ForeignKey("DenominacionCargo", related_name="agente_denominacion_cargo", on_delete=models.CASCADE, blank=True, null=True)
     cargo_interno = models.ForeignKey(
         "Oficina", verbose_name="Designación Temporal", related_name="agente_designacion_temporal",
-        on_delete=models.CASCADE, blank=True, null=True,
+        on_delete=models.PROTECT, blank=True, null=True,
         help_text="Oficina a la que el agente esta designado transitoriamente, distinta de su oficina habitual.",
     )
     instrumento_cargo_interno_tipo = models.CharField("Tipo de instrumento", max_length=3, choices=INSTRUMENTO_TIPO, blank=True, null=True, editable=False)
@@ -148,7 +148,7 @@ class Agente(models.Model):
     grupo = models.ForeignKey("GrupoCargo", on_delete=models.CASCADE, blank=True, null=True)
     activdad_central = models.CharField(max_length=1, default="1")
     actividad_especifica = models.ForeignKey("ActividadEspecifica", on_delete=models.CASCADE, blank=True, null=True)
-    oficina = models.ForeignKey("Oficina", on_delete=models.CASCADE, blank=True, null=True)
+    oficina = models.ForeignKey("Oficina", on_delete=models.PROTECT, blank=True, null=True)
     n_decreto_transferencia_definitiva = models.CharField(max_length=10, blank=True, null=True, editable=False, help_text="Dato heredado sin vincular: decreto de transferencia definitiva")
     domicilio_direccion = models.CharField("Dirección", max_length=500, blank=True, null=True)
     domicilio_barrio = models.CharField("Barrio", max_length=300, blank=True, null=True)
@@ -485,10 +485,10 @@ class Oficina(models.Model):
         verbose_name = "Oficina"
         verbose_name_plural = "Oficinas"
     
-    cargo_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE, blank=True, null=True)
-    cargo_gerencia = models.ForeignKey("Gerencia", on_delete=models.CASCADE, blank=True, null=True)
-    cargo_direccion = models.ForeignKey("Direccion", on_delete=models.CASCADE, blank=True, null=True)
-    cargo_departamento = models.ForeignKey("Departamento", on_delete=models.CASCADE, blank=True, null=True)
+    cargo_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT, blank=True, null=True)
+    cargo_gerencia = models.ForeignKey("Gerencia", on_delete=models.PROTECT, blank=True, null=True)
+    cargo_direccion = models.ForeignKey("Direccion", on_delete=models.PROTECT, blank=True, null=True)
+    cargo_departamento = models.ForeignKey("Departamento", on_delete=models.PROTECT, blank=True, null=True)
     cargos_uuid = models.UUIDField(default=compat.uuid7, editable=False)
     cargos_history = HistoricalRecords()
 
@@ -563,7 +563,7 @@ class Directorio(models.Model):
     
     directorio_nombre = models.CharField("Directorio", max_length=200)
     directorio_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    directorio_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    directorio_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     directorio_cuof = models.CharField("CUOF", max_length=10)
     directorio_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     directorio_uuid = models.UUIDField(default=compat.uuid7, editable=False)
@@ -577,10 +577,10 @@ class Gerencia(models.Model):
         verbose_name = "Gerencia"
         verbose_name_plural = "Gerencias"
 
-    gerencia_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE)
+    gerencia_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT)
     gerencia_nombre = models.CharField("Gerencia", max_length=200)
     gerencia_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    gerencia_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    gerencia_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     gerencia_cuof = models.CharField("CUOF", max_length=10)
     gerencia_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     gerencia_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
@@ -595,11 +595,11 @@ class Direccion(models.Model):
         verbose_name = "Dirección"
         verbose_name_plural = "Direcciones"
 
-    direccion_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE, null=True, blank=True)
-    direccion_gerencia = models.ForeignKey("Gerencia", on_delete=models.CASCADE, null=True, blank=True)
+    direccion_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT, null=True, blank=True)
+    direccion_gerencia = models.ForeignKey("Gerencia", on_delete=models.PROTECT, null=True, blank=True)
     direccion_nombre = models.CharField("Direccion", max_length=200)
     direccion_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    direccion_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    direccion_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     direccion_cuof = models.CharField("CUOF", max_length=10)
     direccion_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     direccion_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
@@ -614,12 +614,12 @@ class Departamento(models.Model):
         verbose_name = "Departamento"
         verbose_name_plural = "Departamentos"
     
-    departamento_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE, null=True, blank=True)
-    departamento_gerencia = models.ForeignKey("Gerencia", on_delete=models.CASCADE, null=True, blank=True)
-    departamento_direccion = models.ForeignKey("Direccion", on_delete=models.CASCADE, null=True, blank=True)
+    departamento_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT, null=True, blank=True)
+    departamento_gerencia = models.ForeignKey("Gerencia", on_delete=models.PROTECT, null=True, blank=True)
+    departamento_direccion = models.ForeignKey("Direccion", on_delete=models.PROTECT, null=True, blank=True)
     departamento_nombre = models.CharField("Departamento", max_length=200)
     departamento_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    departamento_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    departamento_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     departamento_cuof = models.CharField("CUOF", max_length=10)
     departamento_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     departamento_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)

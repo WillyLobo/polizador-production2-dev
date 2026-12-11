@@ -190,6 +190,30 @@ class ModelPermissionEnforcementTest(TestCase):
         assert resp.status_code == 403
 
 
+class DeleteProtegidoTest(TestCase):
+    """Un delete bloqueado por on_delete=PROTECT devuelve 409 con el detalle, no un 500."""
+
+    def setUp(self):
+        from personalizador.models import Direccion, Directorio, Gerencia
+
+        directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(
+            gerencia_directorio=directorio, gerencia_nombre="Gerencia", gerencia_cuof="G-1",
+        )
+        Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        UserModel.objects.create_superuser(username="admin_prot", password="pass1234!")
+        self.client = Client()
+        self.client.login(username="admin_prot", password="pass1234!")
+
+    def test_delete_gerencia_con_direcciones_devuelve_409(self):
+        from personalizador.models import Gerencia
+
+        resp = self.client.delete(f"/v1/api/gerencia/{self.gerencia.id}/")
+        assert resp.status_code == 409
+        assert "Direcciones" in resp.json()["detail"]
+        assert Gerencia.objects.filter(pk=self.gerencia.pk).exists()
+
+
 class CsrfEnforcementTest(TestCase):
     """POST/PUT/DELETE must be rejected without a valid CSRF token, even for an
     authenticated + permissioned user, since the API relies on session cookies."""
