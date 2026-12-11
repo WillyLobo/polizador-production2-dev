@@ -129,6 +129,13 @@
       {% endfor %}
     </ul>
     {% endif %}
+
+    {# Se carga al abrirla: arma la linea de tiempo desde los historiales. #}
+    <details class="org-historial-seccion" hx-get="{% url "personalizador:organigrama-historial" nivel unidad.pk %}"
+             hx-trigger="toggle once" hx-target="find .org-historial-cuerpo">
+      <summary class="fw-semibold border-bottom pb-1 mb-2"><i class="bi bi-clock-history me-1"></i>Historial de la unidad</summary>
+      <div class="org-historial-cuerpo"><span class="text-muted">Cargando…</span></div>
+    </details>
   </div>
   {% if puede_editar or puede_agregar %}
   <div class="card-footer d-flex flex-wrap gap-2">

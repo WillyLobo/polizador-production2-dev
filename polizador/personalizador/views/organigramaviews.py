@@ -282,6 +282,15 @@ def OrganigramaUnidadView(request, nivel, pk):
 
 
 @login_required
+@permission_required("personalizador.view_directorio", raise_exception=True)
+def OrganigramaHistorialView(request, nivel, pk):
+	"""Linea de tiempo de la unidad (fragmento), que el panel carga al abrir su seccion."""
+	from personalizador.organigrama import historial_unidad
+
+	return render(request, "organigrama/_historial.html", {"eventos": historial_unidad(_unidad_o_404(nivel, pk))})
+
+
+@login_required
 def OrganigramaEditarDatosView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import form_datos_unidad
 

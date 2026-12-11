@@ -1,0 +1,21 @@
+{% if eventos %}
+<ul class="list-unstyled org-historial mb-0">
+  {% for evento in eventos %}
+  <li class="d-flex gap-2 py-1{% if not forloop.last %} border-bottom{% endif %}">
+    <i class="bi {{ evento.icono }} mt-1" aria-hidden="true"></i>
+    <div class="flex-grow-1">
+      <div class="d-flex flex-wrap column-gap-2">
+        <span class="fw-semibold">{{ evento.titulo }}</span>
+        <span class="text-muted ms-auto text-nowrap" title="{% if evento.momento %}Registrado el {{ evento.momento|date:"d/m/Y H:i" }}{% else %}Fecha de la designación{% endif %}">{{ evento.fecha|date:"d/m/Y" }}</span>
+      </div>
+      {% for detalle in evento.detalles %}<div class="text-muted">{{ detalle }}</div>{% endfor %}
+      {% if evento.motivo or evento.usuario %}
+      <div class="text-muted fst-italic">{% if evento.motivo %}{{ evento.motivo }}{% endif %}{% if evento.motivo and evento.usuario %} · {% endif %}{% if evento.usuario %}{{ evento.usuario }}{% endif %}</div>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="text-muted mb-0">No hay cambios registrados.</p>
+{% endif %}

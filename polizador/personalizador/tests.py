@@ -2337,3 +2337,101 @@ class AutoridadEnFechaTest(TestCase):
 
         designar_autoridad(self.gerencia, self.agente, caracter="TIT", desde=date(2026, 6, 22))
         self.assertIsNone(self.gerencia.autoridad_en(date(2020, 1, 1)))
+
+
+class OrganigramaHistorialTest(TestCase):
+    """Linea de tiempo de una unidad en el panel del organigrama."""
+
+    def setUp(self):
+        from personalizador.models import Direccion, Directorio, Gerencia
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia_a = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia A", gerencia_cuof="G-A")
+        self.gerencia_b = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia B", gerencia_cuof="G-B")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia_a, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.dni = 31000000
+
+        self.user = UserModel.objects.create_user(username="org_historial", password="pass1234!")
+        self.user.user_permissions.add(Permission.objects.get(codename="view_directorio", content_type__app_label="personalizador"))
+        self.client.login(username="org_historial", password="pass1234!")
+
+    def _agente(self, unidad, apellido):
+        self.dni += 1
+        return Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos=apellido, sexo=self.genero,
+            dni=self.dni, cuil=f"27{self.dni}4", oficina=unidad.oficina_principal(),
+        )
+
+    def _titulos(self, unidad):
+        from personalizador.organigrama import historial_unidad
+
+        return [e.titulo for e in historial_unidad(unidad)]
+
+    def test_cambios_propios_y_designaciones(self):
+        from personalizador.organigrama import designar_autoridad, mover_unidad
+
+        jefa = self._agente(self.direccion, "Gomez")
+        jefe = self._agente(self.direccion, "Paz")
+        designar_autoridad(self.direccion, jefa, caracter="TIT", desde=date(2026, 1, 1))
+        designar_autoridad(self.direccion, jefe, caracter="INT", desde=date(2026, 3, 1))
+        mover_unidad(self.direccion, self.gerencia_b, motivo="Res. 10/2026")
+        self.direccion.refresh_from_db()
+        del self.direccion._change_reason  # como en una edicion posterior (otro request)
+        self.direccion.direccion_cuof = "DI-2"
+        self.direccion.direccion_ungi = "77"
+        self.direccion.save()
+
+        from personalizador.organigrama import historial_unidad
+        eventos = {e.titulo: e for e in historial_unidad(self.direccion)}
+        self.assertEqual(eventos["Alta de la unidad"].detalles, ["Dependiente de Gerencia Gerencia A"])
+        movida = eventos["Pasa a depender de Gerencia Gerencia B"]
+        self.assertEqual((movida.detalles, movida.motivo), (["Antes: Gerencia Gerencia A"], "Res. 10/2026"))
+        self.assertEqual(eventos["Cambio de datos"].detalles, ["CUOF: DI-1 → DI-2", "UNGI: — → 77"])
+        self.assertIn(f"{jefa.agente_nombreyapellido} a cargo (Titular)", eventos)
+        self.assertIn(f"{jefe.agente_nombreyapellido} a cargo (Interino)", eventos)
+        # La designacion reemplazada no genera un "cese" aparte: lo dice la nueva.
+        self.assertFalse([t for t in eventos if t.startswith("Cesa")])
+        # Los cambios automaticos (autoridad copiada, sincronizacion) no son eventos.
+        self.assertEqual(sum(1 for e in historial_unidad(self.direccion) if e.tipo == "datos"), 1)
+
+    def test_dependientes_agentes_y_baja(self):
+        from personalizador.organigrama import crear_dependiente, dar_de_baja, designar_autoridad, mover_agentes, mover_unidad
+
+        departamento = crear_dependiente(self.direccion, "departamento", nombre="Mesa", cuof="DE-1")
+        agentes = [self._agente(departamento, "Lopez"), self._agente(departamento, "Diaz")]
+        designar_autoridad(departamento, agentes[0], caracter="TIT", desde=date(2026, 1, 1))
+        mover_agentes(agentes, self.direccion, motivo="Nota 5/2026")
+        dar_de_baja(departamento, fecha=date(2026, 12, 1), motivo="Res. 20/2026")
+
+        titulos_departamento = self._titulos(departamento)
+        self.assertIn("Salen 2 agentes hacia Direccion", titulos_departamento)
+        self.assertIn("Alta de 2 agentes en la unidad", titulos_departamento)
+        self.assertIn(f"Cesa {agentes[0].agente_nombreyapellido}", titulos_departamento)  # cerrada por la baja
+        self.assertEqual(titulos_departamento[0], "Baja de la unidad")
+
+        from personalizador.organigrama import historial_unidad
+        eventos = {e.titulo: e for e in historial_unidad(self.direccion)}
+        ingreso = eventos["Ingresan 2 agentes desde Mesa"]
+        self.assertEqual((ingreso.detalles, ingreso.motivo), (["Diaz, Ana; Lopez, Ana"], "Nota 5/2026"))
+        self.assertIn("Se crea Departamento Mesa como dependiente", eventos)
+        self.assertEqual(eventos["Baja de Departamento Mesa"].motivo, "Res. 20/2026")
+
+        # Un departamento que se va a otra unidad figura en las dos.
+        otro = crear_dependiente(self.direccion, "departamento", nombre="Archivo", cuof="DE-2")
+        mover_unidad(otro, self.gerencia_b)
+        self.assertIn("Departamento Archivo deja de depender de esta unidad", self._titulos(self.direccion))
+        self.assertIn("Departamento Archivo pasa a depender de esta unidad", self._titulos(self.gerencia_b))
+
+    def test_vista_y_seccion_del_panel(self):
+        url = reverse("personalizador:organigrama-historial", args=["direccion", self.direccion.pk])
+        self.assertContains(self.client.get(reverse("personalizador:organigrama-unidad", args=["direccion", self.direccion.pk])), url)
+        respuesta = self.client.get(url)
+        self.assertContains(respuesta, "Alta de la unidad")
+        self.assertContains(respuesta, "Dependiente de Gerencia Gerencia A")
+        self.assertEqual(self.client.get(reverse("personalizador:organigrama-historial", args=["direccion", 99999])).status_code, 404)
+
+        self.client.logout()
+        UserModel.objects.create_user(username="sin_permiso_hist", password="pass1234!")
+        self.client.login(username="sin_permiso_hist", password="pass1234!")
+        self.assertEqual(self.client.get(url).status_code, 403)

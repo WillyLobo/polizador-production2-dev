@@ -13,7 +13,8 @@ from django.db import transaction
 from django.db.models import Count, Q
 
 from personalizador.models import (
-    Agente, Departamento, DesignacionAutoridad, Direccion, Directorio, Gerencia, NIVELES_ORGANIGRAMA, Oficina,
+    Agente, Departamento, DesignacionAutoridad, Direccion, Directorio, Gerencia, MOTIVO_SINCRONIZACION,
+    NIVELES_ORGANIGRAMA, Oficina,
 )
 
 
@@ -562,3 +563,293 @@ def reestructurar_unidad(origen, destino, *, motivo, fecha):
     if not any(queryset.filter(activo=True).exists() for queryset in origen.dependientes_directos()):
         cerrar_designacion_vigente(origen, fecha=fecha, motivo=motivo)
     return reestructurar_oficinas(oficinas, oficina_destino, motivo=motivo, fecha=fecha, dar_de_baja_unidades=True)
+
+
+# --- Historial de una unidad (linea de tiempo del panel) ---
+
+# Motivos que el sistema pone solo y que repiten lo que ya dice el evento: no se muestran.
+MOTIVOS_AUTOMATICOS = (
+    MOTIVO_SINCRONIZACION, "Edición de datos desde el organigrama", "Pasa a depender de ",
+    "Creada como dependiente de ", "Traslado a ", "Designación a cargo de ", "Baja de la unidad",
+    "Reactivación de la unidad",
+)
+MAX_NOMBRES_POR_EVENTO = 8
+
+
+@dataclass
+class EventoHistorial:
+    tipo: str               # alta, datos, dependencia, baja, reactivacion, designacion, cese, dependiente, agentes
+    titulo: str
+    fecha: object           # date en que ocurrio (o se registro)
+    momento: object = None  # datetime del registro, si lo hay (las designaciones tienen solo fecha)
+    detalles: list = field(default_factory=list)
+    motivo: str = ""
+    usuario: str = ""
+
+    ICONOS = {
+        "alta": "bi-plus-circle text-success", "datos": "bi-pencil text-secondary",
+        "dependencia": "bi-arrow-left-right text-primary", "baja": "bi-archive text-danger",
+        "reactivacion": "bi-arrow-counterclockwise text-success", "designacion": "bi-person-badge text-primary",
+        "cese": "bi-person-dash text-secondary", "dependiente": "bi-diagram-3 text-secondary",
+        "agentes": "bi-people text-secondary",
+    }
+
+    @property
+    def icono(self):
+        return self.ICONOS.get(self.tipo, "bi-dot")
+
+    @property
+    def orden(self):
+        return (self.fecha, self.momento.timestamp() if self.momento else 0)
+
+
+def _motivo_visible(motivo):
+    if not motivo or any(motivo.startswith(auto) for auto in MOTIVOS_AUTOMATICOS):
+        return ""
+    return motivo
+
+
+def _clave_padre_historica(nivel, registro):
+    """(nivel, pk) de la unidad de la que dependia `registro` (un registro historico, como
+    dict de .values()), siguiendo el padre mas especifico como unidad_padre()."""
+    for campo in reversed(CAMPOS_PADRE[nivel]):
+        pk = registro.get(f"{campo}_id")
+        if pk:
+            return (campo.split("_", 1)[1], pk)
+    return None
+
+
+def _nombres_de_unidades(claves):
+    """{(nivel, pk): nombre actual} para mostrar unidades que aparecen en el historial."""
+    nombres = {}
+    for nivel in NIVELES_ORGANIGRAMA:
+        pks = {pk for n, pk in claves if n == nivel}
+        if pks:
+            modelo = MODELOS_POR_NIVEL[nivel]
+            for unidad in modelo.objects.filter(pk__in=pks):
+                nombres[(nivel, unidad.pk)] = f"{NOMBRES_NIVEL[nivel]} {unidad}"
+    return {clave: nombres.get(clave, f"{NOMBRES_NIVEL[clave[0]]} #{clave[1]} (eliminada)") for clave in claves}
+
+
+def _nombres_de_usuarios(ids):
+    from django.contrib.auth import get_user_model
+
+    return {
+        usuario.pk: usuario.get_full_name() or usuario.get_username()
+        for usuario in get_user_model().objects.filter(pk__in={i for i in ids if i})
+    }
+
+
+def _local(momento):
+    from django.utils import timezone
+
+    return timezone.localtime(momento) if timezone.is_aware(momento) else momento
+
+
+def _eventos_propios(unidad):
+    nivel = unidad.NIVEL
+    historico = getattr(type(unidad), f"{nivel}_history").model
+    campos_padre = [f"{campo}_id" for campo in CAMPOS_PADRE[nivel]]
+    campo_resp = f"{nivel}_responsabilidadprimaria"
+    tiene_resp = any(f.name == campo_resp for f in historico._meta.fields)
+    columnas = [
+        "history_type", "history_date", "history_change_reason", "history_user_id", "activo", "fecha_baja",
+        f"{nivel}_nombre", f"{nivel}_cuof", f"{nivel}_ungi", *campos_padre, *([campo_resp] if tiene_resp else []),
+    ]
+    registros = list(historico.objects.filter(id=unidad.pk).order_by("history_date", "history_id").values(*columnas))
+
+    crudos = []  # (registro, tipo, titulo, detalles, clave_padre_a_nombrar)
+    anterior = None
+    for registro in registros:
+        padre = _clave_padre_historica(nivel, registro)
+        if registro["history_type"] == "+":
+            crudos.append((registro, "alta", "Alta de la unidad", [], padre))
+        elif registro["history_type"] == "~" and anterior is not None:
+            detalles = []
+            for campo, etiqueta in ((f"{nivel}_nombre", "Nombre"), (f"{nivel}_cuof", "CUOF"), (f"{nivel}_ungi", "UNGI")):
+                if (anterior[campo] or "") != (registro[campo] or ""):
+                    detalles.append(f"{etiqueta}: {anterior[campo] or '—'} → {registro[campo] or '—'}")
+            if tiene_resp and (anterior[campo_resp] or "") != (registro[campo_resp] or ""):
+                detalles.append("Se modificó la responsabilidad primaria")
+            padre_anterior = _clave_padre_historica(nivel, anterior)
+            if padre != padre_anterior:
+                crudos.append((registro, "dependencia", None, [], (padre, padre_anterior)))
+            if anterior["activo"] and not registro["activo"]:
+                fecha_baja = registro["fecha_baja"]
+                crudos.append((registro, "baja", "Baja de la unidad", [f"Con fecha {fecha_baja:%d/%m/%Y}"] if fecha_baja else [], None))
+            elif not anterior["activo"] and registro["activo"]:
+                crudos.append((registro, "reactivacion", "Reactivación de la unidad", [], None))
+            if detalles:
+                crudos.append((registro, "datos", "Cambio de datos", detalles, None))
+        anterior = registro
+
+    claves = set()
+    for _, tipo, _, _, extra in crudos:
+        if tipo == "alta" and extra:
+            claves.add(extra)
+        elif tipo == "dependencia":
+            claves.update(c for c in extra if c)
+    nombres = _nombres_de_unidades(claves)
+    usuarios = _nombres_de_usuarios(r["history_user_id"] for r, *_ in crudos)
+
+    eventos = []
+    for registro, tipo, titulo, detalles, extra in crudos:
+        if tipo == "alta" and extra:
+            detalles = [f"Dependiente de {nombres[extra]}"]
+        elif tipo == "dependencia":
+            nuevo, viejo = extra
+            titulo = f"Pasa a depender de {nombres[nuevo]}" if nuevo else "Deja de depender de otra unidad"
+            detalles = [f"Antes: {nombres[viejo]}"] if viejo else []
+        momento = _local(registro["history_date"])
+        eventos.append(EventoHistorial(
+            tipo=tipo, titulo=titulo, detalles=detalles, fecha=momento.date(), momento=momento,
+            motivo=_motivo_visible(registro["history_change_reason"]),
+            usuario=usuarios.get(registro["history_user_id"], ""),
+        ))
+    return eventos
+
+
+def _eventos_de_designaciones(unidad):
+    designaciones = list(unidad.designaciones().select_related(
+        "designacion_agente", "designacion_resolucion", "designacion_decreto",
+    ))
+    inicios = {d.designacion_desde for d in designaciones}
+    eventos = []
+    for d in designaciones:
+        agente = d.designacion_agente.agente_nombreyapellido
+        detalles = [str(d.instrumento) if d.instrumento else "Sin instrumento cargado"]
+        if d.designacion_importada:
+            detalles.append("Fecha aproximada: ya estaba a cargo al iniciar el registro de designaciones")
+        if d.designacion_observaciones:
+            detalles.append(d.designacion_observaciones)
+        eventos.append(EventoHistorial(
+            tipo="designacion", titulo=f"{agente} a cargo ({d.get_designacion_caracter_display()})",
+            fecha=d.designacion_desde, detalles=detalles,
+        ))
+        # Si la cerro una designacion nueva, el evento de esa ya lo dice.
+        if d.designacion_hasta and d.designacion_hasta + timedelta(days=1) not in inicios:
+            eventos.append(EventoHistorial(tipo="cese", titulo=f"Cesa {agente}", fecha=d.designacion_hasta))
+    return eventos
+
+
+def _eventos_de_dependientes(unidad):
+    clave_unidad = (unidad.NIVEL, unidad.pk)
+    crudos = []  # (registro, titulo, (texto, clave de la otra unidad) o None)
+    for nivel in niveles_inferiores(unidad.NIVEL):
+        campos = [c for c in CAMPOS_PADRE[nivel] if c.split("_", 1)[1] == unidad.NIVEL]
+        if not campos:
+            continue
+        historico = getattr(MODELOS_POR_NIVEL[nivel], f"{nivel}_history").model
+        filtro = Q()
+        for campo in campos:
+            filtro |= Q(**{f"{campo}_id": unidad.pk})
+        ids = historico.objects.filter(filtro).values_list("id", flat=True).distinct()
+        columnas = ["id", "history_type", "history_date", "history_change_reason", "history_user_id",
+                    "activo", f"{nivel}_nombre", *[f"{c}_id" for c in CAMPOS_PADRE[nivel]]]
+        anterior = None
+        for registro in historico.objects.filter(id__in=ids).order_by("id", "history_date", "history_id").values(*columnas):
+            if anterior is not None and anterior["id"] != registro["id"]:
+                anterior = None
+            padre = _clave_padre_historica(nivel, registro)
+            dentro = padre == clave_unidad
+            nombre = f"{NOMBRES_NIVEL[nivel]} {registro[f'{nivel}_nombre']}"
+            if registro["history_type"] == "+":
+                if dentro:
+                    crudos.append((registro, f"Se crea {nombre} como dependiente", None))
+            elif registro["history_type"] == "~" and anterior is not None:
+                padre_anterior = _clave_padre_historica(nivel, anterior)
+                estaba = padre_anterior == clave_unidad
+                if dentro and not estaba:
+                    crudos.append((registro, f"{nombre} pasa a depender de esta unidad", ("Venía de", padre_anterior) if padre_anterior else None))
+                elif estaba and not dentro:
+                    crudos.append((registro, f"{nombre} deja de depender de esta unidad", ("Pasa a", padre) if padre else None))
+                elif dentro and anterior["activo"] and not registro["activo"]:
+                    crudos.append((registro, f"Baja de {nombre}", None))
+                elif dentro and not anterior["activo"] and registro["activo"]:
+                    crudos.append((registro, f"Reactivación de {nombre}", None))
+            anterior = registro
+
+    nombres = _nombres_de_unidades({otro[1] for *_, otro in crudos if otro})
+    usuarios = _nombres_de_usuarios(r["history_user_id"] for r, *_ in crudos)
+    eventos = []
+    for registro, titulo, otro in crudos:
+        momento = _local(registro["history_date"])
+        detalles = [f"{otro[0]} {nombres[otro[1]]}"] if otro else []
+        eventos.append(EventoHistorial(
+            tipo="dependiente", titulo=titulo, detalles=detalles, fecha=momento.date(), momento=momento,
+            motivo=_motivo_visible(registro["history_change_reason"]),
+            usuario=usuarios.get(registro["history_user_id"], ""),
+        ))
+    return eventos
+
+
+def _eventos_de_agentes(unidad):
+    """Agentes que entraron a la unidad o salieron de ella (por traslado, alta o baja del
+    agente), agrupados: un traslado de varios agentes a la vez es un solo evento."""
+    oficinas = set(unidad.oficinas_propias().values_list("pk", flat=True))
+    if not oficinas:
+        return []
+    historico = Agente.agente_history.model
+    ids = historico.objects.filter(oficina_id__in=oficinas).values_list("id", flat=True).distinct()
+    columnas = ["id", "history_type", "history_date", "history_change_reason", "history_user_id",
+                "activo", "oficina_id", "agente_apellidos", "agente_nombres"]
+    grupos = {}  # clave -> [registro, [nombres]]
+    anterior = None
+    for registro in historico.objects.filter(id__in=ids).order_by("id", "history_date", "history_id").values(*columnas):
+        if anterior is not None and anterior["id"] != registro["id"]:
+            anterior = None
+        presente = registro["activo"] and registro["oficina_id"] in oficinas
+        if registro["history_type"] == "+":
+            cambio = ("entra", "alta") if presente else None
+        elif registro["history_type"] == "~" and anterior is not None:
+            estaba = anterior["activo"] and anterior["oficina_id"] in oficinas
+            cambio = None
+            if presente and not estaba:
+                otra = anterior["oficina_id"] if anterior["oficina_id"] not in oficinas else None
+                cambio = ("entra", otra or "alta")
+            elif estaba and not presente:
+                otra = registro["oficina_id"] if registro["oficina_id"] not in oficinas else None
+                cambio = ("sale", otra or "baja")
+        else:
+            cambio = None
+        if cambio:
+            momento = _local(registro["history_date"]).replace(second=0, microsecond=0)
+            clave = (momento, *cambio, registro["history_change_reason"] or "", registro["history_user_id"])
+            grupo = grupos.setdefault(clave, [registro, []])
+            grupo[1].append(f"{registro['agente_apellidos']}, {registro['agente_nombres']}")
+        anterior = registro
+
+    otras = {clave[2] for clave in grupos if isinstance(clave[2], int)}
+    nombres_oficina = {o.pk: str(o.nodo or o) for o in Oficina.objects.filter(pk__in=otras).select_related(
+        "cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento")}
+    usuarios = _nombres_de_usuarios(clave[4] for clave in grupos)
+    eventos = []
+    for (momento, sentido, otra, motivo, usuario), (registro, nombres) in grupos.items():
+        cantidad = len(nombres)
+        agentes = "1 agente" if cantidad == 1 else f"{cantidad} agentes"
+        if otra == "alta":
+            titulo = f"Alta de {agentes} en la unidad"
+        elif otra == "baja":
+            titulo = f"Baja de {agentes} de la unidad"
+        elif sentido == "entra":
+            titulo = f"Ingresan {agentes} desde {nombres_oficina.get(otra, 'otra oficina')}"
+        else:
+            titulo = f"Salen {agentes} hacia {nombres_oficina.get(otra, 'otra oficina')}"
+        nombres = sorted(nombres)
+        detalles = ["; ".join(nombres[:MAX_NOMBRES_POR_EVENTO]) + (f" y {cantidad - MAX_NOMBRES_POR_EVENTO} más" if cantidad > MAX_NOMBRES_POR_EVENTO else "")]
+        eventos.append(EventoHistorial(
+            tipo="agentes", titulo=titulo, detalles=detalles, fecha=momento.date(), momento=momento,
+            motivo=_motivo_visible(motivo), usuario=usuarios.get(usuario, ""),
+        ))
+    return eventos
+
+
+def historial_unidad(unidad):
+    """Linea de tiempo de la unidad, del evento mas reciente al mas antiguo: sus cambios
+    (alta, datos, dependencia, baja), sus autoridades, sus dependientes y los movimientos de
+    sus agentes. Sale de los historiales (simple_history) y del registro de designaciones."""
+    eventos = (
+        _eventos_propios(unidad) + _eventos_de_designaciones(unidad)
+        + _eventos_de_dependientes(unidad) + _eventos_de_agentes(unidad)
+    )
+    return sorted(eventos, key=lambda e: e.orden, reverse=True)
