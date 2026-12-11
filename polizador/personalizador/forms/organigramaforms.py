@@ -168,3 +168,31 @@ class MoverAgentesForm(forms.Form):
 
 	def clean_destino(self):
 		return self.unidades[self.cleaned_data["destino"]]
+
+
+class CargaOrganigramaForm(AddRelatedPermissionMixin, forms.Form):
+	resolucion = forms.ModelChoiceField(
+		label="Resolución", required=False, queryset=InstrumentosLegalesResoluciones.objects.all(),
+		widget=resolucionagentewidget(attrs={"class": "form-control", "data-placeholder": "Buscar resolución (ej. 1234/2026)"}),
+	)
+	decreto = forms.ModelChoiceField(
+		label="Decreto", required=False, queryset=InstrumentosLegalesDecretos.objects.all(),
+		widget=decretoagentewidget(attrs={"class": "form-control", "data-placeholder": "Buscar decreto (ej. 1234/2026)"}),
+	)
+	texto = forms.CharField(
+		label="Otro instrumento", max_length=200, required=False,
+		widget=forms.TextInput(attrs={"class": "form-control form-control-sm", "placeholder": "Ej. Decreto Provincial 821/2026"}),
+		help_text="Si no está cargado en el sistema.",
+	)
+	vigencia = forms.DateField(
+		label="Vigencia desde", widget=DateHTMLWidget(attrs={"class": "form-control form-control-sm", "type": "date"}),
+		help_text="Los cambios que cargues rigen desde este día.",
+	)
+
+	def clean(self):
+		datos = super().clean()
+		if bool(datos.get("resolucion")) + bool(datos.get("decreto")) + bool((datos.get("texto") or "").strip()) != 1:
+			raise forms.ValidationError("Indicá un instrumento: una resolución, un decreto u otro (texto), uno solo.")
+		if datos.get("vigencia") and datos["vigencia"] > timezone.localdate():
+			self.add_error("vigencia", "La vigencia no puede ser posterior a hoy.")
+		return datos

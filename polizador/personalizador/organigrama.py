@@ -5,15 +5,19 @@ transaccion, en vez de a mano desde el admin: se mueven los agentes activos a la
 de destino, se da de baja la oficina de origen (dejando registrada su sucesora) y,
 opcionalmente, la unidad del organigrama que queda vacia. Cada agente movido queda en
 su historial con el motivo (ej. el instrumento legal que dispuso el cambio)."""
+import contextvars
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
+from django.dispatch import receiver
+from simple_history.signals import pre_create_historical_record
 
 from personalizador.models import (
-    Agente, Departamento, DesignacionAutoridad, Direccion, Directorio, Gerencia, MOTIVO_SINCRONIZACION,
+    Agente, CargaOrganigrama, Departamento, DesignacionAutoridad, Direccion, Directorio, Gerencia, MOTIVO_SINCRONIZACION,
     NIVELES_ORGANIGRAMA, Oficina,
 )
 
@@ -680,20 +684,27 @@ def _nombres_de_usuarios(ids):
     }
 
 
+def _nota_de_carga(fecha, momento):
+    """Si el cambio rige desde antes de cuando se cargo (carga por instrumento), lo aclara."""
+    return [f"Cargado el {momento:%d/%m/%Y}, vigente desde el {fecha:%d/%m/%Y}"] if fecha != momento.date() else []
+
+
 def _local(momento):
     from django.utils import timezone
 
     return timezone.localtime(momento) if timezone.is_aware(momento) else momento
 
 
-def _eventos_propios(unidad):
+def _eventos_propios(unidad, carga=None):
+    """Cambios de la propia unidad; con `carga`, solo los hechos en esa carga por instrumento."""
     nivel = unidad.NIVEL
+    vigencias = _vigencias()
     historico = getattr(type(unidad), f"{nivel}_history").model
     campos_padre = [f"{campo}_id" for campo in CAMPOS_PADRE[nivel]]
     campo_resp = f"{nivel}_responsabilidadprimaria"
     tiene_resp = any(f.name == campo_resp for f in historico._meta.fields)
     columnas = [
-        "history_type", "history_date", "history_change_reason", "history_user_id", "activo", "fecha_baja",
+        "history_type", "history_date", "history_change_reason", "history_user_id", "history_carga_id", "activo", "fecha_baja",
         f"{nivel}_nombre", f"{nivel}_cuof", f"{nivel}_ungi", *campos_padre, *([campo_resp] if tiene_resp else []),
     ]
     registros = list(historico.objects.filter(id=unidad.pk).order_by("history_date", "history_id").values(*columnas))
@@ -740,9 +751,12 @@ def _eventos_propios(unidad):
             nuevo, viejo = extra
             titulo = f"Pasa a depender de {nombres[nuevo]}" if nuevo else "Deja de depender de otra unidad"
             detalles = [f"Antes: {nombres[viejo]}"] if viejo else []
+        if carga is not None and registro["history_carga_id"] != carga.pk:
+            continue
         momento = _local(registro["history_date"])
+        fecha = fecha_efectiva(registro, vigencias)
         eventos.append(EventoHistorial(
-            tipo=tipo, titulo=titulo, detalles=detalles, fecha=momento.date(), momento=momento,
+            tipo=tipo, titulo=titulo, detalles=detalles + _nota_de_carga(fecha, momento), fecha=fecha, momento=momento,
             motivo=_motivo_visible(registro["history_change_reason"]),
             usuario=usuarios.get(registro["history_user_id"], ""),
         ))
@@ -784,7 +798,7 @@ def _eventos_de_dependientes(unidad):
         for campo in campos:
             filtro |= Q(**{f"{campo}_id": unidad.pk})
         ids = historico.objects.filter(filtro).values_list("id", flat=True).distinct()
-        columnas = ["id", "history_type", "history_date", "history_change_reason", "history_user_id",
+        columnas = ["id", "history_type", "history_date", "history_change_reason", "history_user_id", "history_carga_id",
                     "activo", f"{nivel}_nombre", *[f"{c}_id" for c in CAMPOS_PADRE[nivel]]]
         anterior = None
         for registro in historico.objects.filter(id__in=ids).order_by("id", "history_date", "history_id").values(*columnas):
@@ -810,13 +824,15 @@ def _eventos_de_dependientes(unidad):
             anterior = registro
 
     nombres = _nombres_de_unidades({otro[1] for *_, otro in crudos if otro})
+    vigencias = _vigencias()
     usuarios = _nombres_de_usuarios(r["history_user_id"] for r, *_ in crudos)
     eventos = []
     for registro, titulo, otro in crudos:
         momento = _local(registro["history_date"])
         detalles = [f"{otro[0]} {nombres[otro[1]]}"] if otro else []
+        fecha = fecha_efectiva(registro, vigencias)
         eventos.append(EventoHistorial(
-            tipo="dependiente", titulo=titulo, detalles=detalles, fecha=momento.date(), momento=momento,
+            tipo="dependiente", titulo=titulo, detalles=detalles + _nota_de_carga(fecha, momento), fecha=fecha, momento=momento,
             motivo=_motivo_visible(registro["history_change_reason"]),
             usuario=usuarios.get(registro["history_user_id"], ""),
         ))
@@ -831,8 +847,9 @@ def _eventos_de_agentes(unidad):
         return []
     historico = Agente.agente_history.model
     ids = historico.objects.filter(oficina_id__in=oficinas).values_list("id", flat=True).distinct()
-    columnas = ["id", "history_type", "history_date", "history_change_reason", "history_user_id",
+    columnas = ["id", "history_type", "history_date", "history_change_reason", "history_user_id", "history_carga_id",
                 "activo", "oficina_id", "agente_apellidos", "agente_nombres"]
+    vigencias = _vigencias()
     grupos = {}  # clave -> [registro, [nombres]]
     anterior = None
     for registro in historico.objects.filter(id__in=ids).order_by("id", "history_date", "history_id").values(*columnas):
@@ -854,7 +871,7 @@ def _eventos_de_agentes(unidad):
             cambio = None
         if cambio:
             momento = _local(registro["history_date"]).replace(second=0, microsecond=0)
-            clave = (momento, *cambio, registro["history_change_reason"] or "", registro["history_user_id"])
+            clave = (momento, *cambio, registro["history_change_reason"] or "", registro["history_user_id"], registro["history_carga_id"])
             grupo = grupos.setdefault(clave, [registro, []])
             grupo[1].append(f"{registro['agente_apellidos']}, {registro['agente_nombres']}")
         anterior = registro
@@ -864,7 +881,7 @@ def _eventos_de_agentes(unidad):
         "cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento")}
     usuarios = _nombres_de_usuarios(clave[4] for clave in grupos)
     eventos = []
-    for (momento, sentido, otra, motivo, usuario), (registro, nombres) in grupos.items():
+    for (momento, sentido, otra, motivo, usuario, _carga), (registro, nombres) in grupos.items():
         cantidad = len(nombres)
         agentes = "1 agente" if cantidad == 1 else f"{cantidad} agentes"
         if otra == "alta":
@@ -877,8 +894,9 @@ def _eventos_de_agentes(unidad):
             titulo = f"Salen {agentes} hacia {nombres_oficina.get(otra, 'otra oficina')}"
         nombres = sorted(nombres)
         detalles = ["; ".join(nombres[:MAX_NOMBRES_POR_EVENTO]) + (f" y {cantidad - MAX_NOMBRES_POR_EVENTO} más" if cantidad > MAX_NOMBRES_POR_EVENTO else "")]
+        fecha = fecha_efectiva(registro, vigencias)
         eventos.append(EventoHistorial(
-            tipo="agentes", titulo=titulo, detalles=detalles, fecha=momento.date(), momento=momento,
+            tipo="agentes", titulo=titulo, detalles=detalles + _nota_de_carga(fecha, momento), fecha=fecha, momento=momento,
             motivo=_motivo_visible(motivo), usuario=usuarios.get(usuario, ""),
         ))
     return eventos
@@ -934,37 +952,92 @@ def inicio_registro_agentes():
     return _inicio_historial([Agente])
 
 
+def _vigencias():
+    """{pk de carga: fecha de vigencia} de las cargas por instrumento."""
+    return dict(CargaOrganigrama.objects.values_list("pk", "carga_vigencia"))
+
+
+def fecha_efectiva(registro, vigencias):
+    """Desde cuando rige un registro de historial (dict de .values()): la vigencia de su
+    carga por instrumento, o el dia en que se registro."""
+    carga = registro.get("history_carga_id")
+    if carga in vigencias:
+        return vigencias[carga]
+    return _local(registro["history_date"]).date()
+
+
 def _estado_en(modelo, fecha, columnas=None):
-    """Registros de `modelo` como estaban al final de `fecha`, desde su historial: el
-    ultimo registro de cada uno hasta ese momento (salvo que lo hayan borrado).
+    """Registros de `modelo` como estaban al final de `fecha`, desde su historial.
+
+    Se reconstruye campo por campo: cada registro aporta solo los campos que cambio
+    respecto del anterior, y rige desde su fecha efectiva (la vigencia de su carga por
+    instrumento, o el dia en que se registro). Asi un cambio cargado despues con vigencia
+    anterior no lo pisa una edicion posterior que no toco ese campo. Un cambio nunca rige
+    antes que el valor que reemplaza.
 
     Lo que ya existia antes de tener historial (su primer registro es una modificacion,
     no un alta) se toma con ese primer registro, que es lo mas cercano que hay. Lo que no
     tiene ningun registro se toma como esta hoy.
 
-    Sin `columnas` devuelve instancias del modelo; con `columnas`, dicts de .values()."""
+    Sin `columnas` devuelve instancias del modelo; con `columnas`, dicts."""
     historico = _historico(modelo)
-    limite = _fin_del_dia(fecha)
-    antes = historico.objects.filter(history_date__lt=limite)
-    ultimos = antes.order_by("id", "-history_date", "-history_id").distinct("id")
-    primeros = (
-        historico.objects.filter(history_date__gte=limite).exclude(id__in=antes.values("id"))
-        .order_by("id", "history_date", "history_id").distinct("id")
+    campos = list(columnas) if columnas else [f.attname for f in modelo._meta.concrete_fields]
+    if "id" not in campos:
+        campos.insert(0, "id")
+    vigencias = _vigencias()
+    inicio = (date.min, datetime.min.replace(tzinfo=dt_timezone.utc), 0)
+    registros = historico.objects.order_by("id", "history_date", "history_id").values(
+        *campos, "history_type", "history_date", "history_id", "history_carga_id",
     )
+
+    filas = []
+
+    def cerrar(eventos, existencia):
+        # Estado al final de `fecha`: el ultimo evento (por clave efectiva) de cada campo.
+        def valor_en(lista):
+            vigentes = [e for e in lista if e[0][0] <= fecha]
+            return max(vigentes, key=lambda e: e[0])[1] if vigentes else None
+        if eventos and valor_en(existencia):
+            filas.append({campo: valor_en(lista) for campo, lista in eventos.items()})
+
+    actual, anterior, eventos, existencia, ultima_clave = None, None, {}, [], {}
+    for registro in registros:
+        if registro["id"] != actual:
+            if actual is not None:
+                cerrar(eventos, existencia)
+            actual, anterior, eventos, existencia, ultima_clave = registro["id"], None, {}, [], {}
+        clave = (fecha_efectiva(registro, vigencias), registro["history_date"], registro["history_id"])
+
+        def anotar(campo, valor):
+            # No rige antes que el valor que reemplaza (ej. una unidad creada despues de la
+            # vigencia de la carga que la mueve).
+            previa = ultima_clave.get(campo)
+            k = max(clave, (previa[0], clave[1], clave[2])) if previa else clave
+            eventos.setdefault(campo, []).append((k, valor))
+            ultima_clave[campo] = k
+
+        tipo = registro["history_type"]
+        if tipo == "-":
+            previa = existencia[-1][0] if existencia else clave
+            existencia.append((max(clave, (previa[0], clave[1], clave[2])), False))
+        elif tipo == "+" or anterior is None:
+            k = clave if tipo == "+" else inicio
+            existencia.append((k, True))
+            for campo in campos:
+                eventos.setdefault(campo, []).append((k, registro[campo]))
+                ultima_clave[campo] = k
+        else:
+            for campo in campos:
+                if registro[campo] != anterior[campo]:
+                    anotar(campo, registro[campo])
+        anterior = registro
+    if actual is not None:
+        cerrar(eventos, existencia)
+
     sin_historial = modelo.objects.exclude(pk__in=historico.objects.values("id"))
     if columnas:
-        ultimos = ultimos.values(*columnas, "history_type")
-        primeros = primeros.values(*columnas, "history_type")
-        return (
-            [f for f in ultimos if f["history_type"] != "-"]
-            + [f for f in primeros if f["history_type"] == "~"]
-            + list(sin_historial.values(*columnas))
-        )
-    return (
-        [r.instance for r in ultimos if r.history_type != "-"]
-        + [r.instance for r in primeros if r.history_type == "~"]
-        + list(sin_historial)
-    )
+        return filas + list(sin_historial.values(*campos))
+    return [modelo(**fila) for fila in filas] + list(sin_historial)
 
 
 def elegir_designacion(designaciones, fecha):
@@ -1039,3 +1112,111 @@ def vacantes(fecha=None):
 
     recorrer(arbol_organigrama(fecha=fecha))
     return resultado
+
+
+# --- Carga por instrumento ---
+
+_carga_activa = contextvars.ContextVar("carga_organigrama", default=None)
+
+
+@contextmanager
+def en_carga(carga):
+    """Mientras dura, todo registro de historial del organigrama (unidades, oficinas, agentes,
+    designaciones) queda asociado a `carga`: rige desde su vigencia y, si no tenia un motivo
+    propio, lleva el instrumento como motivo."""
+    token = _carga_activa.set(carga)
+    try:
+        yield carga
+    finally:
+        _carga_activa.reset(token)
+
+
+@receiver(pre_create_historical_record)
+def _registrar_carga(sender, history_instance, **kwargs):
+    carga = _carga_activa.get()
+    if carga is None or not hasattr(history_instance, "history_carga_id"):
+        return
+    history_instance.history_carga = carga
+    motivo = history_instance.history_change_reason
+    if not motivo or _motivo_visible(motivo) == "":
+        history_instance.history_change_reason = str(carga.instrumento)[:100]
+
+
+def iniciar_carga(usuario, *, vigencia, resolucion=None, decreto=None, texto=""):
+    from django.utils import timezone
+
+    if vigencia > timezone.localdate():
+        raise ValidationError("La vigencia no puede ser posterior a hoy.")
+    if bool(resolucion) + bool(decreto) + bool(texto.strip()) != 1:
+        raise ValidationError("Indicá un instrumento: una resolución, un decreto u otro (texto).")
+    carga = CargaOrganigrama(
+        carga_usuario=usuario, carga_vigencia=vigencia, carga_resolucion=resolucion,
+        carga_decreto=decreto, carga_instrumento_texto=texto.strip(),
+    )
+    carga.full_clean()
+    carga.save()
+    return carga
+
+
+def terminar_carga(carga):
+    from django.utils import timezone
+
+    if carga.carga_fin is None:
+        carga.carga_fin = timezone.now()
+        carga.save(update_fields=["carga_fin"])
+    return carga
+
+
+def resumen_carga(carga):
+    """Lo que se cargo con `carga`, para revisarlo contra el instrumento: los cambios de
+    cada unidad, los traslados de agentes (agrupados por origen y destino) y las
+    designaciones."""
+    unidades = []
+    for nivel, modelo in MODELOS_POR_NIVEL.items():
+        ids = _historico(modelo).objects.filter(history_carga=carga).values_list("id", flat=True).distinct()
+        for unidad in modelo.objects.filter(pk__in=ids):
+            eventos = [e for e in _eventos_propios(unidad, carga=carga)]
+            if eventos:
+                unidades.append((NodoOrganigrama(unidad=unidad, nivel=nivel), eventos))
+    orden = {nivel: i for i, nivel in enumerate(NIVELES_ORGANIGRAMA)}
+    unidades.sort(key=lambda par: (orden[par[0].nivel], str(par[0].unidad).lower()))
+
+    # Traslados: oficina antes y despues de cada registro de agente de la carga.
+    historico = _historico(Agente)
+    registros = list(historico.objects.filter(history_carga=carga).order_by("history_date", "history_id")
+                     .values("id", "history_date", "history_id", "oficina_id", "activo", "agente_apellidos", "agente_nombres"))
+    previos = {}
+    for registro in registros:
+        anterior = (
+            historico.objects.filter(id=registro["id"], history_date__lte=registro["history_date"])
+            .exclude(history_id=registro["history_id"]).order_by("-history_date", "-history_id")
+            .values("oficina_id").first()
+        )
+        previos[registro["history_id"]] = anterior["oficina_id"] if anterior else None
+    oficinas = {
+        o.pk: str(o.nodo or o) for o in Oficina.objects.filter(
+            pk__in={r["oficina_id"] for r in registros} | set(previos.values()),
+        ).select_related("cargo_directorio", "cargo_gerencia", "cargo_direccion", "cargo_departamento")
+    }
+    traslados = {}
+    for registro in registros:
+        desde, hacia = previos[registro["history_id"]], registro["oficina_id"]
+        if desde != hacia:
+            clave = (oficinas.get(desde, "sin oficina"), oficinas.get(hacia, "sin oficina"))
+            traslados.setdefault(clave, set()).add(f"{registro['agente_apellidos']}, {registro['agente_nombres']}")
+
+    designaciones = list(
+        DesignacionAutoridad.objects.filter(
+            pk__in=_historico_designaciones().filter(history_carga=carga, history_type="+").values("id"),
+        ).select_related("designacion_agente", "designacion_directorio", "designacion_gerencia",
+                         "designacion_direccion", "designacion_departamento").order_by("designacion_desde", "pk")
+    )
+    return {
+        "unidades": unidades,
+        "traslados": [(desde, hacia, sorted(nombres)) for (desde, hacia), nombres in sorted(traslados.items())],
+        "designaciones": designaciones,
+    }
+
+
+def _historico_designaciones():
+    return DesignacionAutoridad.designacion_history.model.objects

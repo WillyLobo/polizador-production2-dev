@@ -43,9 +43,24 @@
       <button type="submit" class="btn btn-sm btn-outline-secondary">Ver</button>
       {% if fecha %}<a class="btn btn-sm btn-outline-primary text-nowrap" href="?{% if incluir_bajas %}bajas=1{% endif %}">Volver a hoy</a>{% endif %}
     </form>
+    {% if editable and not carga %}
+    <button type="button" class="btn btn-sm btn-outline-secondary" hx-get="{% url "personalizador:organigrama-carga" %}" hx-target="#orgPanel"
+            title="Cargar los cambios que dispone un decreto o resolución, con su fecha de vigencia"><i class="bi bi-file-earmark-text me-1"></i>Carga por instrumento</button>
+    {% endif %}
     <a class="btn btn-sm btn-outline-secondary" href="{% url "personalizador:organigrama" %}"><i class="bi bi-diagram-3 me-1"></i>Ver diagrama</a>
   </div>
 </div>
+{% if carga %}
+<div class="alert alert-warning py-2 small d-flex flex-wrap align-items-center gap-2">
+  <i class="bi bi-file-earmark-text"></i>
+  <span>Carga en curso: <strong>{{ carga.instrumento }}</strong>, vigente desde el <strong>{{ carga.carga_vigencia|date:"d/m/Y" }}</strong>.
+  Los cambios que hagas en el editor quedan con ese instrumento y esa fecha.</span>
+  <a class="btn btn-sm btn-outline-secondary ms-auto" href="{% url "personalizador:organigrama-carga-resumen" carga.pk %}" target="_blank">Ver lo cargado</a>
+  <form method="post" action="{% url "personalizador:organigrama-carga-terminar" %}" class="m-0">
+    {% csrf_token %}<button type="submit" class="btn btn-sm btn-warning">Terminar la carga</button>
+  </form>
+</div>
+{% endif %}
 {% if error_fecha %}
 <div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-triangle-fill me-1"></i>{{ error_fecha }} Se muestra el organigrama actual.</div>
 {% endif %}

@@ -1,0 +1,28 @@
+<div class="card">
+  <div class="card-header fw-semibold"><i class="bi bi-file-earmark-text me-1"></i>Carga por instrumento</div>
+  <form hx-post="{% url "personalizador:organigrama-carga" %}" hx-target="#orgPanel" class="card-body small">
+    {% csrf_token %}
+    <p class="text-muted">
+      Para cargar los cambios que dispone un instrumento (ej. un decreto con la estructura nueva). Mientras la carga
+      esté abierta, todo lo que hagas desde este editor queda con ese instrumento como motivo y rige desde la fecha de
+      vigencia, aunque lo cargues después. Al terminar ves el resumen de lo cargado para revisarlo contra el instrumento.
+    </p>
+    {% include "organigrama/_form_campos.html" %}
+    <div class="d-flex gap-2 mt-3">
+      <button type="submit" class="btn btn-sm btn-primary">Empezar la carga</button>
+    </div>
+  </form>
+  {% if anteriores %}
+  <div class="card-footer small">
+    <div class="fw-semibold mb-1">Cargas anteriores</div>
+    <ul class="list-unstyled mb-0">
+      {% for c in anteriores %}
+      <li>
+        <a href="{% url "personalizador:organigrama-carga-resumen" c.pk %}">{{ c.instrumento }}</a>
+        <span class="text-muted">· vigente desde {{ c.carga_vigencia|date:"d/m/Y" }} · {{ c.carga_usuario|default:"" }}{% if c.abierta %} · <span class="text-warning-emphasis">abierta</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</div>

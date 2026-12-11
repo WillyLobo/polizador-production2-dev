@@ -27,6 +27,19 @@ def abreviatura_default_por_sexo(sexo):
     usa en el resto del código para "el"/"la")."""
     return "Sr." if sexo.generoagente_nombre == "Masculino" else "Sra."
 
+class HistorialDeCarga(models.Model):
+    """Base de los historiales del organigrama (unidades, oficinas, agentes y designaciones):
+    cada registro guarda la carga por instrumento en la que se hizo, si la hubo. Su fecha de
+    vigencia es desde cuando rige el cambio; history_date sigue siendo cuando se cargo."""
+    history_carga = models.ForeignKey(
+        "personalizador.CargaOrganigrama", verbose_name="Carga por instrumento",
+        on_delete=models.PROTECT, related_name="+", blank=True, null=True,
+    )
+
+    class Meta:
+        abstract = True
+
+
 class CustomUser(AbstractUser):
     first_name = models.CharField("Nombre", max_length=128)
     last_name = models.CharField("Apellido", max_length=128)
@@ -181,7 +194,7 @@ class Agente(models.Model):
     agente_escalafon = models.PositiveSmallIntegerField("Escalafón", choices=ESCALAFON_CHOICES, default=2, help_text="Escalafón (I-IV) usado para calcular el viático diario. Las autoridades del Directorio usan el escalafón configurado en Reglas de Cálculo de Viáticos, independientemente de este valor.")
     # Otros
     agente_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    agente_history = M2MHistoricalRecords(m2m_fields=[titulo_profesional])
+    agente_history = M2MHistoricalRecords(m2m_fields=[titulo_profesional], bases=[HistorialDeCarga])
 
     @property
     def edad(self):
@@ -650,7 +663,7 @@ class Oficina(UnidadOrganica):
         help_text="Oficina que absorbió a esta (y a sus agentes) cuando se la dio de baja.",
     )
     cargos_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    cargos_history = HistoricalRecords()
+    cargos_history = HistoricalRecords(bases=[HistorialDeCarga])
 
     def __str__(self):
         parts = [
@@ -743,7 +756,7 @@ class Directorio(UnidadOrganica):
     directorio_cuof = models.CharField("CUOF", max_length=10)
     directorio_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     directorio_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    directorio_history = HistoricalRecords()
+    directorio_history = HistoricalRecords(bases=[HistorialDeCarga])
 
     NIVEL = "directorio"
 
@@ -772,7 +785,7 @@ class Gerencia(UnidadOrganica):
     gerencia_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     gerencia_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
     gerencia_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    gerencia_history = HistoricalRecords()
+    gerencia_history = HistoricalRecords(bases=[HistorialDeCarga])
 
     NIVEL = "gerencia"
 
@@ -802,7 +815,7 @@ class Direccion(UnidadOrganica):
     direccion_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     direccion_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
     direccion_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    direccion_history = HistoricalRecords()
+    direccion_history = HistoricalRecords(bases=[HistorialDeCarga])
 
     NIVEL = "direccion"
 
@@ -841,7 +854,7 @@ class Departamento(UnidadOrganica):
     departamento_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     departamento_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
     departamento_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    departamento_history = HistoricalRecords()
+    departamento_history = HistoricalRecords(bases=[HistorialDeCarga])
 
     NIVEL = "departamento"
 
@@ -857,6 +870,46 @@ class Departamento(UnidadOrganica):
             self.departamento_gerencia_id = self.departamento_direccion.direccion_gerencia_id
         super().save(*args, **kwargs)
     
+class CargaOrganigrama(models.Model):
+    """Una sesion de carga de cambios del organigrama dispuestos por un instrumento (ej. un
+    decreto que aprueba una estructura nueva). Mientras esta abierta, los cambios hechos desde
+    el editor del organigrama llevan ese instrumento como motivo y rigen desde la fecha de
+    vigencia (ver personalizador.organigrama.en_carga), aunque se carguen despues."""
+
+    class Meta:
+        verbose_name = "Carga por instrumento"
+        verbose_name_plural = "Cargas por instrumento"
+        ordering = ("-carga_inicio",)
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(carga_resolucion__isnull=True) | Q(carga_decreto__isnull=True),
+                name="cargaorganigrama_un_solo_instrumento",
+            ),
+        ]
+
+    carga_resolucion = models.ForeignKey("secretariador.InstrumentosLegalesResoluciones", verbose_name="Resolución", related_name="cargas_organigrama", on_delete=models.PROTECT, blank=True, null=True)
+    carga_decreto = models.ForeignKey("secretariador.InstrumentosLegalesDecretos", verbose_name="Decreto", related_name="cargas_organigrama", on_delete=models.PROTECT, blank=True, null=True)
+    carga_instrumento_texto = models.CharField(
+        "Otro instrumento", max_length=200, blank=True, default="",
+        help_text="Si el instrumento no está cargado en el sistema (ej. un decreto provincial).",
+    )
+    carga_vigencia = models.DateField("Vigencia desde", help_text="Desde cuándo rigen los cambios.")
+    carga_usuario = models.ForeignKey(CustomUser, verbose_name="Usuario", related_name="cargas_organigrama", on_delete=models.PROTECT, blank=True, null=True)
+    carga_inicio = models.DateTimeField("Inicio", auto_now_add=True)
+    carga_fin = models.DateTimeField("Fin", blank=True, null=True)
+
+    @property
+    def instrumento(self):
+        return self.carga_resolucion or self.carga_decreto or self.carga_instrumento_texto
+
+    @property
+    def abierta(self):
+        return self.carga_fin is None
+
+    def __str__(self):
+        return f"{self.instrumento} (vigente desde {self.carga_vigencia:%d/%m/%Y})"
+
+
 class DesignacionAutoridad(models.Model):
     """Designacion de un agente a cargo de una unidad del organigrama (Directorio, Gerencia,
     Direccion o Departamento), con el instrumento que la dispuso.
@@ -912,7 +965,7 @@ class DesignacionAutoridad(models.Model):
         help_text="Creada a partir de la autoridad que ya estaba cargada; la fecha desde es aproximada (sale del historial).",
     )
     designacion_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    designacion_history = HistoricalRecords()
+    designacion_history = HistoricalRecords(bases=[HistorialDeCarga])
 
     NIVELES = ("directorio", "gerencia", "direccion", "departamento")
 

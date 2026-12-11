@@ -2654,3 +2654,152 @@ class OrganigramaVacantesTest(TestCase):
         UserModel.objects.create_user(username="sin_permiso_vac", password="pass1234!")
         self.client.login(username="sin_permiso_vac", password="pass1234!")
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+
+class CargaPorInstrumentoTest(TestCase):
+    """Cargas de cambios del organigrama dispuestos por un instrumento, con fecha de vigencia."""
+
+    def setUp(self):
+        from personalizador.models import Departamento, Direccion, Directorio, Gerencia
+
+        self.genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.dni = 34000000
+        directorio = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia_a = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia A", gerencia_cuof="G-A")
+        self.gerencia_b = Gerencia.objects.create(gerencia_directorio=directorio, gerencia_nombre="Gerencia B", gerencia_cuof="G-B")
+        self.direccion = Direccion.objects.create(direccion_gerencia=self.gerencia_a, direccion_nombre="Direccion", direccion_cuof="DI-1")
+        self.departamento = Departamento.objects.create(departamento_direccion=self.direccion, departamento_nombre="Mesa", departamento_cuof="DE-1")
+        self.agente = self._agente(self.departamento, "Lopez")
+        self._fechar(date(2026, 1, 10))
+
+        self.user = UserModel.objects.create_user(username="org_carga", password="pass1234!")
+        for codename in ("view_directorio", "change_direccion", "change_departamento", "change_agente"):
+            self.user.user_permissions.add(Permission.objects.get(codename=codename, content_type__app_label="personalizador"))
+        self.client.login(username="org_carga", password="pass1234!")
+
+    def _agente(self, unidad, apellido):
+        self.dni += 1
+        return Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos=apellido, sexo=self.genero,
+            dni=self.dni, cuil=f"27{self.dni}4", oficina=unidad.oficina_principal(),
+        )
+
+    def _fechar(self, fecha):
+        OrganigramaAFechaTest._fechar_historial(self, fecha)
+
+    def _carga(self, vigencia=date(2026, 3, 1)):
+        from personalizador.organigrama import iniciar_carga
+
+        return iniciar_carga(self.user, vigencia=vigencia, texto="Decreto 821/2026")
+
+    def _nodo(self, fecha, clave):
+        from personalizador.organigrama import arbol_organigrama, buscar_nodo
+
+        return buscar_nodo(arbol_organigrama(fecha=fecha), clave)
+
+    def test_los_cambios_de_la_carga_rigen_desde_su_vigencia(self):
+        from personalizador.organigrama import _historico, en_carga, mover_agentes, mover_unidad
+
+        with en_carga(self._carga()):
+            mover_unidad(self.departamento, self.gerencia_b)
+            mover_agentes([self.agente], self.direccion)
+
+        registro = _historico(type(self.departamento)).objects.filter(id=self.departamento.pk).latest("history_date")
+        self.assertEqual(registro.history_change_reason, "Decreto 821/2026")  # sin motivo propio, el instrumento
+        self.assertIsNotNone(registro.history_carga_id)
+
+        clave = f"departamento-{self.departamento.pk}"
+        self.assertEqual(self._nodo(date(2026, 2, 15), clave).padre.clave, f"direccion-{self.direccion.pk}")
+        self.assertEqual(self._nodo(date(2026, 3, 1), clave).padre.clave, f"gerencia-{self.gerencia_b.pk}")
+        self.assertEqual(self._nodo(date(2026, 2, 15), clave).agentes, 1)
+        self.assertEqual(self._nodo(date(2026, 3, 1), f"direccion-{self.direccion.pk}").agentes, 1)
+
+    def test_una_edicion_posterior_no_pisa_el_cambio_cargado_con_vigencia_anterior(self):
+        from personalizador.organigrama import en_carga, mover_agentes
+
+        self.agente.agente_nombres = "Ana Maria"
+        self.agente.save()
+        self._fechar(date(2026, 5, 1))  # edicion comun de mayo, con la oficina vieja en su foto
+        with en_carga(self._carga(date(2026, 3, 1))):
+            mover_agentes([self.agente], self.direccion)
+
+        direccion = self._nodo(date(2026, 6, 1), f"direccion-{self.direccion.pk}")
+        self.assertEqual(direccion.agentes_en_fecha, [(self.agente.pk, "Lopez, Ana Maria")])
+        self.assertEqual(self._nodo(date(2026, 2, 15), f"departamento-{self.departamento.pk}").agentes, 1)
+
+    def test_un_cambio_no_rige_antes_que_lo_que_reemplaza(self):
+        from personalizador.organigrama import crear_dependiente, en_carga, mover_unidad
+
+        nuevo = crear_dependiente(self.direccion, "departamento", nombre="Archivo", cuof="DE-2")
+        self._fechar(date(2026, 5, 1))
+        with en_carga(self._carga(date(2026, 3, 1))):
+            mover_unidad(nuevo, self.gerencia_b)
+
+        clave = f"departamento-{nuevo.pk}"
+        self.assertIsNone(self._nodo(date(2026, 4, 1), clave))
+        self.assertEqual(self._nodo(date(2026, 5, 15), clave).padre.clave, f"gerencia-{self.gerencia_b.pk}")
+
+    def test_historial_y_resumen(self):
+        from personalizador.organigrama import designar_autoridad, en_carga, historial_unidad, mover_agentes, mover_unidad, resumen_carga
+
+        carga = self._carga()
+        jefa = self._agente(self.gerencia_b, "Gomez")
+        with en_carga(carga):
+            mover_unidad(self.departamento, self.gerencia_b)
+            mover_agentes([self.agente], self.direccion)
+            designar_autoridad(self.departamento, jefa, caracter="INT", desde=carga.carga_vigencia)
+
+        movida = next(e for e in historial_unidad(self.departamento) if e.tipo == "dependencia")
+        self.assertEqual(movida.fecha, date(2026, 3, 1))
+        self.assertIn("vigente desde el 01/03/2026", movida.detalles[-1])
+
+        resumen = resumen_carga(carga)
+        self.assertEqual([n.unidad for n, _eventos in resumen["unidades"]], [self.departamento])
+        self.assertIn("Pasa a depender de Gerencia Gerencia B", [e.titulo for e in resumen["unidades"][0][1]])
+        self.assertEqual(resumen["traslados"], [("Mesa", "Direccion", ["Lopez, Ana"])])
+        self.assertEqual([d.designacion_agente for d in resumen["designaciones"]], [jefa])
+
+    def test_flujo_desde_el_editor(self):
+        from personalizador.models import CargaOrganigrama
+
+        url = reverse("personalizador:organigrama-carga")
+        self.assertContains(self.client.get(url), "Empezar la carga")
+        respuesta = self.client.post(url, {"texto": "Decreto 821/2026", "vigencia": "2026-03-01"})
+        self.assertEqual((respuesta.status_code, respuesta["HX-Refresh"]), (204, "true"))
+        carga = CargaOrganigrama.objects.get()
+        self.assertEqual((carga.carga_usuario, carga.abierta), (self.user, True))
+
+        editor = self.client.get(reverse("personalizador:organigrama-editar"))
+        self.assertContains(editor, "Carga en curso: <strong>Decreto 821/2026</strong>")
+
+        # Los formularios vienen con el instrumento y la vigencia, y lo guardado queda en la carga.
+        url_mover = reverse("personalizador:organigrama-mover", args=["departamento", self.departamento.pk])
+        self.assertContains(self.client.get(url_mover), 'value="Decreto 821/2026"')
+        self.assertContains(self.client.get(reverse("personalizador:organigrama-reestructurar", args=["departamento", self.departamento.pk])), 'value="2026-03-01"')
+        self.client.post(url_mover, {"nuevo_padre": f"gerencia-{self.gerencia_b.pk}", "motivo": "Decreto 821/2026"})
+        registro = type(self.departamento).departamento_history.model.objects.filter(id=self.departamento.pk).latest("history_date")
+        self.assertEqual(registro.history_carga_id, carga.pk)
+
+        respuesta = self.client.post(reverse("personalizador:organigrama-carga-terminar"))
+        self.assertRedirects(respuesta, reverse("personalizador:organigrama-carga-resumen", args=[carga.pk]), fetch_redirect_response=False)
+        carga.refresh_from_db()
+        self.assertFalse(carga.abierta)
+        resumen = self.client.get(reverse("personalizador:organigrama-carga-resumen", args=[carga.pk]))
+        self.assertContains(resumen, "Pasa a depender de Gerencia Gerencia B")
+        self.assertNotContains(self.client.get(reverse("personalizador:organigrama-editar")), "Carga en curso")
+
+        # Sin carga abierta los cambios no quedan en ninguna.
+        self.client.post(url_mover, {"nuevo_padre": f"direccion-{self.direccion.pk}", "motivo": ""})
+        registro = type(self.departamento).departamento_history.model.objects.filter(id=self.departamento.pk).latest("history_date")
+        self.assertIsNone(registro.history_carga_id)
+
+    def test_validaciones_y_permisos(self):
+        url = reverse("personalizador:organigrama-carga")
+        self.assertContains(self.client.post(url, {"texto": "", "vigencia": "2026-03-01"}), "Indicá un instrumento")
+        self.assertContains(self.client.post(url, {"texto": "Decreto 1", "vigencia": "2999-01-01"}), "no puede ser posterior a hoy")
+
+        self.client.logout()
+        lector = UserModel.objects.create_user(username="org_lector_carga", password="pass1234!")
+        lector.user_permissions.add(Permission.objects.get(codename="view_directorio", content_type__app_label="personalizador"))
+        self.client.login(username="org_lector_carga", password="pass1234!")
+        self.assertEqual(self.client.get(url).status_code, 403)

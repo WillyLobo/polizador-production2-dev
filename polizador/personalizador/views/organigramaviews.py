@@ -194,6 +194,57 @@ def _niveles_que_puede_agregar(user, unidad):
 	]
 
 
+SESION_CARGA = "organigrama_carga"
+
+
+def _carga_activa(request):
+	"""La carga por instrumento abierta por este usuario en esta sesión, si hay."""
+	from personalizador.models import CargaOrganigrama
+
+	pk = request.session.get(SESION_CARGA)
+	if not pk:
+		return None
+	carga = CargaOrganigrama.objects.filter(pk=pk, carga_usuario=request.user, carga_fin__isnull=True).select_related(
+		"carga_resolucion", "carga_decreto",
+	).first()
+	if carga is None:
+		request.session.pop(SESION_CARGA, None)
+	return carga
+
+
+def _con_carga(vista):
+	"""Las acciones del panel guardadas con una carga por instrumento abierta quedan en
+	ella: rigen desde su vigencia y llevan el instrumento como motivo."""
+	from functools import wraps
+
+	@wraps(vista)
+	def envuelta(request, *args, **kwargs):
+		from personalizador.organigrama import en_carga
+
+		carga = _carga_activa(request)
+		request.carga_organigrama = carga
+		if carga is None or request.method != "POST":
+			return vista(request, *args, **kwargs)
+		with en_carga(carga):
+			return vista(request, *args, **kwargs)
+	return envuelta
+
+
+def _precargar_desde_carga(request, form):
+	"""En un formulario nuevo, completa motivo, fechas e instrumento con los de la carga abierta."""
+	carga = getattr(request, "carga_organigrama", None)
+	if carga is None or form is None or form.is_bound:
+		return
+	valores = {
+		"motivo": str(carga.instrumento)[:100], "fecha": carga.carga_vigencia, "desde": carga.carga_vigencia,
+		"resolucion": carga.carga_resolucion_id, "decreto": carga.carga_decreto_id,
+	}
+	for campo, valor in valores.items():
+		# Pisa los valores por defecto (ej. la fecha de hoy): con una carga abierta, rige su vigencia.
+		if campo in form.fields and valor:
+			form.initial[campo] = valor
+
+
 def _render_panel(request, unidad, mensaje=None, cambio=False):
 	"""Panel de la unidad. Con `cambio`, avisa a la pagina (evento htmx) que recargue el arbol."""
 	from personalizador.organigrama import ficha_unidad
@@ -231,6 +282,7 @@ URL_ACCION = {
 
 def _render_accion(request, unidad, titulo, plantilla, contexto):
 	"""Formulario de una accion, en el lugar del panel (vuelve al panel al guardar o cancelar)."""
+	_precargar_desde_carga(request, contexto.get("form"))
 	return render(request, "organigrama/_accion.html", {
 		"unidad": unidad, "nivel": unidad.NIVEL, "titulo": titulo, "plantilla": plantilla,
 		"url_accion": contexto.pop("url_accion", None) or reverse(URL_ACCION[contexto["accion"]], args=[unidad.NIVEL, unidad.pk]),
@@ -267,6 +319,7 @@ def OrganigramaEditorView(request):
 		"fecha_maxima": timezone.localdate(),
 		"agentes_aproximados": fecha is not None and inicio_agentes is not None and fecha < inicio_agentes,
 		"inicio_agentes": inicio_agentes,
+		"carga": _carga_activa(request),
 		# Una fecha pasada es solo lectura: no se arrastra ni se edita.
 		"editable": fecha is None and _puede_editar_estructura(request.user),
 		# JS/CSS de django-select2 para los formularios que se cargan en el panel.
@@ -363,6 +416,76 @@ def OrganigramaVacantesView(request):
 
 
 @login_required
+def OrganigramaCargaView(request):
+	"""Abre una carga por instrumento (formulario en el panel)."""
+	from django.http import HttpResponse
+
+	from personalizador.forms.organigramaforms import CargaOrganigramaForm
+	from personalizador.models import CargaOrganigrama
+	from personalizador.organigrama import iniciar_carga
+
+	if not _puede_editar_estructura(request.user):
+		raise PermissionDenied
+	form = CargaOrganigramaForm(request.POST or None, user=request.user)
+	if request.method == "POST" and form.is_valid():
+		datos = form.cleaned_data
+		try:
+			carga = iniciar_carga(
+				request.user, vigencia=datos["vigencia"], resolucion=datos["resolucion"],
+				decreto=datos["decreto"], texto=datos["texto"],
+			)
+		except ValidationError as e:
+			_errores_de_servicio(form, e)
+		else:
+			request.session[SESION_CARGA] = carga.pk
+			# La pagina entera cambia (aviso de la carga en curso): se recarga.
+			respuesta = HttpResponse(status=204)
+			respuesta["HX-Refresh"] = "true"
+			return respuesta
+	return render(request, "organigrama/_carga_iniciar.html", {
+		"form": form,
+		"anteriores": CargaOrganigrama.objects.select_related("carga_resolucion", "carga_decreto", "carga_usuario")[:8],
+	})
+
+
+@login_required
+def OrganigramaCargaTerminarView(request):
+	"""Cierra la carga abierta y lleva a su resumen."""
+	from django.http import HttpResponse
+	from django.shortcuts import redirect
+
+	from personalizador.organigrama import terminar_carga
+
+	if request.method != "POST":
+		return redirect("personalizador:organigrama-editar")
+	carga = _carga_activa(request)
+	request.session.pop(SESION_CARGA, None)
+	if carga is None:
+		return redirect("personalizador:organigrama-editar")
+	terminar_carga(carga)
+	destino = reverse("personalizador:organigrama-carga-resumen", args=[carga.pk])
+	if request.headers.get("HX-Request"):
+		respuesta = HttpResponse(status=204)
+		respuesta["HX-Redirect"] = destino
+		return respuesta
+	return redirect(destino)
+
+
+@login_required
+@permission_required("personalizador.view_directorio", raise_exception=True)
+def OrganigramaCargaResumenView(request, pk):
+	"""Lo cargado con una carga por instrumento, para revisarlo contra el instrumento."""
+	from personalizador.models import CargaOrganigrama
+	from personalizador.organigrama import resumen_carga
+
+	carga = CargaOrganigrama.objects.filter(pk=pk).select_related("carga_resolucion", "carga_decreto", "carga_usuario").first()
+	if carga is None:
+		raise Http404("Carga inexistente")
+	return render(request, "organigrama/carga_resumen.html", {"carga": carga, **resumen_carga(carga)})
+
+
+@login_required
+@_con_carga
 def OrganigramaEditarDatosView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import form_datos_unidad
 
@@ -379,6 +502,7 @@ def OrganigramaEditarDatosView(request, nivel, pk):
 
 
 @login_required
+@_con_carga
 def OrganigramaAgregarView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import AgregarDependienteForm
 	from personalizador.organigrama import crear_dependiente
@@ -402,6 +526,7 @@ def OrganigramaAgregarView(request, nivel, pk):
 
 
 @login_required
+@_con_carga
 def OrganigramaMoverView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import MoverUnidadForm
 	from personalizador.organigrama import impacto_de_mover, mover_unidad, padres_posibles
@@ -423,6 +548,7 @@ def OrganigramaMoverView(request, nivel, pk):
 
 
 @login_required
+@_con_carga
 def OrganigramaBajaView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import BajaUnidadForm
 	from personalizador.organigrama import dar_de_baja
@@ -444,6 +570,7 @@ def OrganigramaBajaView(request, nivel, pk):
 
 
 @login_required
+@_con_carga
 def OrganigramaReactivarView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import MotivoForm
 	from personalizador.organigrama import reactivar
@@ -463,6 +590,7 @@ def OrganigramaReactivarView(request, nivel, pk):
 
 @login_required
 @permission_required("personalizador.add_designacionautoridad", raise_exception=True)
+@_con_carga
 def OrganigramaDesignarView(request, nivel, pk):
 	from personalizador.forms.organigramaforms import DesignarAutoridadForm
 	from personalizador.models import DesignacionAutoridad
@@ -516,6 +644,7 @@ def OrganigramaInstrumentoDesignacionView(request, pk):
 
 @login_required
 @permission_required("personalizador.change_agente", raise_exception=True)
+@_con_carga
 def OrganigramaMoverAgentesView(request, nivel, pk):
 	"""Traslada a otra unidad los agentes elegidos en la lista del panel."""
 	from personalizador.forms.organigramaforms import MoverAgentesForm
@@ -546,6 +675,7 @@ def OrganigramaMoverAgentesView(request, nivel, pk):
 
 @login_required
 @permission_required("personalizador.change_agente", raise_exception=True)
+@_con_carga
 def OrganigramaReestructurarView(request, nivel, pk):
 	"""Fusiona la unidad en otra: le pasa sus agentes y la da de baja."""
 	from personalizador.forms.organigramaforms import ReestructurarUnidadForm
