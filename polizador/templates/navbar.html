@@ -119,6 +119,7 @@
             <li class="dropdown-item fw-bold text-muted"><small>LISTADOS</small></li>
             <li><a class="dropdown-item" href="{% url "personalizador:lista-agentes" %}"><i class="bi bi-list-ul me-1"></i>Agentes</a></li>
             <li><a class="dropdown-item" href="{% url "personalizador:lista-oficinas" %}"><i class="bi bi-list-ul me-1"></i>Oficinas</a></li>
+            {% if perms.personalizador.view_directorio %}<li><a class="dropdown-item" href="{% url "personalizador:organigrama-editar" %}"><i class="bi bi-diagram-3-fill me-1"></i>Editar organigrama</a></li>{% endif %}
             {% if perms.personalizador.view_licenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}"><i class="bi bi-calendar2-week me-1"></i>Licencias y Permisos</a></li>{% endif %}
             {% if licencias_pendientes_resolucion %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}?pendientes=1"><i class="bi bi-hourglass-split me-1"></i>Pendientes de resolución <span class="badge text-bg-warning">{{ licencias_pendientes_resolucion }}</span></a></li>{% endif %}
             {% if perms.personalizador.view_tipolicenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-tipolicenciapermisos" %}"><i class="bi bi-list-ul me-1"></i>Tipos de Licencias/Permisos</a></li>{% endif %}
@@ -207,7 +208,6 @@
             {% if perms.secretariador.add_encabezadodocumento %}<li><a class="dropdown-item" href="{% url "secretariador:actualizar-encabezado" %}"><i class="bi bi-file-earmark-word me-1"></i>Actualizar Encabezado</a></li>{% endif %}
             {% if perms.secretariador.view_instrumentoslegalesresoluciones %}<li><a class="dropdown-item" href="{% url "secretariador:lista-paquetes-resoluciones" %}"><i class="bi bi-file-earmark-zip me-1"></i>Paquetes de Resoluciones</a></li>{% endif %}
             <li><a class="dropdown-item" href="{% url "personalizador:organigrama" %}"><i class="bi bi-diagram-3 me-1"></i>Organigrama</a></li>
-            {% if perms.personalizador.view_directorio %}<li><a class="dropdown-item" href="{% url "personalizador:organigrama-editar" %}"><i class="bi bi-diagram-3-fill me-1"></i>Editar organigrama</a></li>{% endif %}
 
           </ul>
         </li>
