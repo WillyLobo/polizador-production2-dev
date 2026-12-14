@@ -66,7 +66,7 @@ django-debug-toolbar==8.0.0
     # via -r requirements.in
 django-environ==0.14.0
     # via -r requirements.in
-django-import-export==4.4.6
+django-import-export==4.4.7
     # via -r requirements.in
 django-ninja==1.8.0
     # via -r requirements.in
@@ -88,9 +88,9 @@ frozenlist==1.8.0
     #   aiosignal
 fsspec==2026.9.0
     # via gcsfs
-gcsfs==2026.10.1
+gcsfs==2026.12.0
     # via -r requirements.in
-google-api-core[grpc]==2.45.0
+google-api-core[grpc]==2.46.1
     # via
     #   -r requirements.in
     #   google-cloud-bigquery
@@ -126,11 +126,11 @@ google-cloud-core==2.6.0
     #   google-cloud-storage
 google-cloud-documentai==3.17.0
     # via -r requirements.in
-google-cloud-storage==3.17.3
+google-cloud-storage==3.18.1
     # via
     #   -r requirements.in
     #   gcsfs
-google-cloud-storage-control==1.12.0
+google-cloud-storage-control==1.17.0
     # via gcsfs
 google-cloud-vision==3.16.0
     # via -r requirements.in
@@ -219,15 +219,15 @@ pandas==3.0.5
     # via
     #   db-dtypes
     #   pandas-gbq
-pandas-gbq==0.35.5
+pandas-gbq==0.35.6
     # via -r requirements.in
-pikepdf==10.18.3
+pikepdf==10.18.4
     # via -r requirements.in
 pillow==13.0.0
     # via
     #   pikepdf
     #   pytesseract
-playwright==1.65.3
+playwright==1.66.0
     # via -r requirements.in
 pluggy==1.6.0
     # via
@@ -239,6 +239,7 @@ propcache==0.5.2
     #   yarl
 proto-plus==1.28.0
     # via
+    #   gcsfs
     #   google-api-core
     #   google-cloud-documentai
     #   google-cloud-storage-control
