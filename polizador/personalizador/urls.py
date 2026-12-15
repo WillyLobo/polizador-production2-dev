@@ -183,6 +183,7 @@ ajax = [
 	path("listas/plantillaresolucionlicencias", PaginaListaPlantillaResolucionLicencias, name="lista-plantillaresolucionlicencias"),
 	path("listas/periodolicencias", PaginaListaPeriodoLicencias, name="lista-periodolicencias"),
 	path("ayuda/plantillas-resolucion-licencia/", ManualPlantillasResolucionLicenciaView.as_view(), name="ayuda-plantillas-resolucion-licencia"),
+	path("ayuda/organigrama/", ManualOrganigramaView.as_view(), name="ayuda-organigrama"),
 ]
 
 urlpatterns += ajax

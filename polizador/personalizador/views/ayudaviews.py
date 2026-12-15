@@ -19,3 +19,9 @@ class ManualPlantillasResolucionLicenciaView(PermissionRequiredMixin, generic.Te
 		context["considerando_cierre"] = CONSIDERANDO_CIERRE
 		context["articulo_cierre"] = ARTICULO_CIERRE
 		return context
+
+
+@method_decorator(login_required, name="dispatch")
+class ManualOrganigramaView(PermissionRequiredMixin, generic.TemplateView):
+	permission_required = "personalizador.view_directorio"
+	template_name = "ayuda/manual-organigrama.html"

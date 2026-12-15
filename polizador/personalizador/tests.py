@@ -2803,3 +2803,32 @@ class CargaPorInstrumentoTest(TestCase):
         lector.user_permissions.add(Permission.objects.get(codename="view_directorio", content_type__app_label="personalizador"))
         self.client.login(username="org_lector_carga", password="pass1234!")
         self.assertEqual(self.client.get(url).status_code, 403)
+
+
+class ManualesAyudaPersonalizadorTest(TestCase):
+    """Los manuales de ayuda de RRHH cargan, todas sus capturas existen en static y piden el
+    permiso de la pantalla que explican."""
+
+    def test_manuales_cargan_y_sus_imagenes_existen(self):
+        import re
+        from django.conf import settings
+        from django.contrib.staticfiles import finders
+
+        self.client.force_login(get_user_model().objects.create_superuser(username="tester", password="testpass123"))
+        for nombre in ("ayuda-plantillas-resolucion-licencia", "ayuda-organigrama"):
+            with self.subTest(manual=nombre):
+                response = self.client.get(reverse(f"personalizador:{nombre}"))
+                self.assertEqual(response.status_code, 200)
+                imagenes = re.findall(r'<img[^>]+src="([^"]+)"', response.content.decode())
+                self.assertTrue(imagenes)
+                for src in imagenes:
+                    ruta = src.removeprefix(settings.STATIC_URL)
+                    self.assertIsNotNone(finders.find(ruta), f"Falta la imagen {ruta}")
+
+    def test_manual_organigrama_pide_permiso_del_editor(self):
+        usuario = get_user_model().objects.create_user(username="sinpermiso", password="testpass123")
+        self.client.force_login(usuario)
+        url = reverse("personalizador:ayuda-organigrama")
+        self.assertEqual(self.client.get(url).status_code, 403)
+        usuario.user_permissions.add(Permission.objects.get(codename="view_directorio", content_type__app_label="personalizador"))
+        self.assertEqual(self.client.get(url).status_code, 200)

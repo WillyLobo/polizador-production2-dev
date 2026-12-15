@@ -1,0 +1,481 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}<title>Manual de Usuario — Editar organigrama | Polizador</title>{% endblock title %}
+{% block content %}
+<style>
+    .tecla { display: inline-block; border: 1px solid var(--bs-border-color); border-bottom-width: 3px; border-radius: .3rem; padding: 0 .45rem; font-size: .85em; background: var(--bs-tertiary-bg); color: var(--bs-body-color); font-family: system-ui, sans-serif; }
+    .paso-num { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: #e8590c; color: #fff; font-weight: 700; font-size: .85rem; margin-right: .35rem; }
+    .boton { display: inline-block; border: 1px solid var(--bs-primary); color: var(--bs-primary); border-radius: .25rem; padding: 0 .4rem; font-size: .85em; white-space: nowrap; }
+    .boton-rojo { border-color: var(--bs-danger); color: var(--bs-danger); }
+    .nivel { display: inline-block; color: #fff; border-radius: .3rem; padding: 0 .35rem; font-size: .75em; font-weight: 700; }
+    .img-angosta { max-width: 620px; }
+</style>
+
+<div class="container my-4" style="max-width: 980px;">
+
+    <h1 class="mb-1"><i class="bi bi-question-circle me-2"></i>Manual de Usuario</h1>
+    <p class="text-muted mb-4">Cómo usar el editor del organigrama: consultar la estructura, designar autoridades, crear, mover y dar de baja unidades, trasladar agentes y cargar los cambios que dispone un decreto o una resolución.</p>
+
+    {# ─── Índice ─── #}
+    <div class="card mb-4">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Índice</div>
+        <div class="card-body p-2">
+            <ol class="small mb-0">
+                <li><a href="#que-es">¿Para qué sirve el editor?</a></li>
+                <li><a href="#abrir">Abrir el editor</a></li>
+                <li><a href="#pantalla">Conocer la pantalla</a></li>
+                <li><a href="#panel">El panel de una unidad</a></li>
+                <li><a href="#regla">Antes de cambiar algo: ¿hay un decreto o una resolución?</a></li>
+                <li><a href="#designar">Designar la autoridad a cargo</a></li>
+                <li><a href="#agregar">Crear una unidad nueva</a></li>
+                <li><a href="#editar">Corregir el nombre, CUOF, UNGI o responsabilidad primaria</a></li>
+                <li><a href="#mover">Cambiar de quién depende una unidad</a></li>
+                <li><a href="#trasladar">Trasladar agentes a otra unidad</a></li>
+                <li><a href="#reestructurar">Fusionar una unidad en otra (reestructurar)</a></li>
+                <li><a href="#baja">Dar de baja o reactivar una unidad</a></li>
+                <li><a href="#vacantes">Ver las unidades vacantes</a></li>
+                <li><a href="#fecha">Ver el organigrama como era en una fecha pasada</a></li>
+                <li><a href="#carga">Carga por instrumento: cargar un decreto o una resolución</a></li>
+                <li><a href="#permisos">Si no ves un botón</a></li>
+                <li><a href="#faq">Preguntas frecuentes</a></li>
+            </ol>
+        </div>
+    </div>
+
+    {# ─── Qué es ─── #}
+    <div class="card mb-4" id="que-es">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">¿Para qué sirve el editor?</div>
+        <div class="card-body p-3">
+            <p>El editor muestra el <strong>organigrama del Instituto</strong> como un árbol, con cuatro niveles:</p>
+            <p>
+                <span class="nivel" style="background:#C98A2D">D</span> Directorio →
+                <span class="nivel" style="background:#2F6FB0">G</span> Gerencia →
+                <span class="nivel" style="background:#2F8F72">Di</span> Dirección →
+                <span class="nivel" style="background:#9C9587">De</span> Departamento
+            </p>
+            <p>Desde el editor Recursos Humanos mantiene la estructura al día: quién está a cargo de cada unidad, qué unidades existen, de quién dependen y qué agentes trabajan en cada una.</p>
+            <p>Lo que se cambia acá se usa en el resto del sistema. Por ejemplo, la <strong>autoridad a cargo</strong> de cada unidad es la que figura como pié de firma en los certificados de obra. Para cada documento se toma la autoridad que estaba designada en la fecha de ese documento.</p>
+            <div class="alert alert-info small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                Todo cambio queda registrado: quién lo hizo, cuándo y por qué. Nada se borra: una unidad que ya no existe se <strong>da de baja</strong>, y se puede ver el organigrama como era en cualquier fecha desde que se empezó a registrar.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Abrir ─── #}
+    <div class="card mb-4" id="abrir">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Abrir el editor</div>
+        <div class="card-body p-3">
+            <p><span class="paso-num">1</span>En la barra de arriba, hacé clic en <strong>RRHH</strong>.<br>
+            <span class="paso-num">2</span>En la parte de <strong>LISTADOS</strong>, hacé clic en <strong>"Editar organigrama"</strong>.</p>
+            <img src="{% static 'personalizador/img/ayuda/organigrama/01-menu.png' %}" class="img-fluid border rounded mb-3" alt="Menú RRHH desplegado con la opción Editar organigrama señalada">
+            <p class="mb-0 small text-muted">El botón <strong>"Ver diagrama"</strong> del editor abre el organigrama dibujado como diagrama, para verlo o imprimirlo. El diagrama no se puede editar.</p>
+        </div>
+    </div>
+
+    {# ─── Pantalla ─── #}
+    <div class="card mb-4" id="pantalla">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Conocer la pantalla</div>
+        <div class="card-body p-3">
+            <p>A la izquierda está el árbol del organigrama. A la derecha, el panel de la unidad que elijas.</p>
+            <img src="{% static 'personalizador/img/ayuda/organigrama/02-editor.png' %}" class="img-fluid border rounded mb-3" alt="Pantalla del editor con sus partes numeradas">
+            <dl class="mb-3">
+                <dt><span class="paso-num">1</span>Ver al</dt>
+                <dd class="ms-4">Muestra el organigrama como era en una fecha pasada (ver <a href="#fecha">Ver el organigrama en una fecha pasada</a>).</dd>
+                <dt><span class="paso-num">2</span>Carga por instrumento</dt>
+                <dd class="ms-4">Para cargar los cambios que dispone un decreto o una resolución (ver <a href="#carga">Carga por instrumento</a>).</dd>
+                <dt><span class="paso-num">3</span>Buscar</dt>
+                <dd class="ms-4">Escribí parte del nombre de una unidad, su CUOF, su UNGI o el nombre de la autoridad. El árbol muestra solo lo que coincide. Al lado, <strong>Expandir todo</strong> y <strong>Contraer todo</strong> abren o cierran todas las ramas.</dd>
+                <dt><span class="paso-num">4</span>Vacantes</dt>
+                <dd class="ms-4">Lista las unidades que no tienen autoridad designada (ver <a href="#vacantes">Unidades vacantes</a>).</dd>
+                <dt><span class="paso-num">5</span>Mostrar dadas de baja</dt>
+                <dd class="ms-4">Agrega al árbol las unidades dadas de baja, con el nombre tachado. Normalmente están ocultas.</dd>
+                <dt><span class="paso-num">6</span>El árbol</dt>
+                <dd class="ms-4">Cada fila es una unidad. De izquierda a derecha muestra:
+                    <ul class="mb-0">
+                        <li>la flecha <i class="bi bi-chevron-down"></i>, que abre o cierra sus dependientes. Al entrar, los Departamentos aparecen cerrados;</li>
+                        <li>el nivel (<span class="nivel" style="background:#C98A2D">D</span>, <span class="nivel" style="background:#2F6FB0">G</span>, <span class="nivel" style="background:#2F8F72">Di</span>, <span class="nivel" style="background:#9C9587">De</span>), el CUOF, el UNGI y el nombre;</li>
+                        <li>a la derecha, la autoridad a cargo. Si no tiene, dice <em class="text-danger-emphasis">vacante</em> en rojo;</li>
+                        <li>el contador de agentes activos: <span class="badge text-bg-light border">3 / 7</span> quiere decir 3 agentes en la unidad y 7 sumando las unidades que dependen de ella;</li>
+                        <li>un triángulo amarillo <i class="bi bi-exclamation-triangle-fill text-warning"></i> si la unidad tiene más de una oficina activa. Debería tener una sola: avisá a sistemas.</li>
+                    </ul>
+                </dd>
+                <dt><span class="paso-num">7</span>El panel</dt>
+                <dd class="ms-4 mb-0">Al hacer clic en el nombre de una unidad del árbol, el panel muestra sus datos y los botones para modificarla (ver <a href="#panel">El panel de una unidad</a>).</dd>
+            </dl>
+            <div class="alert alert-light border small mb-0">
+                <i class="bi bi-lightbulb me-1 text-warning"></i>
+                <strong>Consejo:</strong> al elegir una unidad, la dirección de la página cambia (termina en algo como <code>#direccion-26</code>). Si copiás esa dirección y se la mandás a alguien, al abrirla ve esa misma unidad seleccionada.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Panel ─── #}
+    <div class="card mb-4" id="panel">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">El panel de una unidad</div>
+        <div class="card-body p-3">
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/03-panel.png' %}" class="img-fluid border rounded" alt="Panel de la Dirección Recursos Humanos con sus partes numeradas">
+                </div>
+                <div class="col-md-6">
+                    <dl class="mb-0 small">
+                        <dt><span class="paso-num">1</span>Datos</dt>
+                        <dd class="ms-4">De qué unidad depende (con un clic se abre esa unidad), CUOF y UNGI. Si la unidad tiene responsabilidad primaria cargada, aparece debajo y se despliega con un clic.</dd>
+                        <dt><span class="paso-num">2</span>Autoridad a cargo</dt>
+                        <dd class="ms-4">Quién está a cargo, con qué carácter (Titular, Interino o A cargo), desde cuándo y por qué instrumento. Con el lápiz <i class="bi bi-pencil-square text-primary"></i> se carga o corrige el instrumento. El botón <span class="boton">Designar</span> carga una autoridad nueva (ver <a href="#designar">Designar</a>).</dd>
+                        <dt><span class="paso-num">3</span>Historial de designaciones</dt>
+                        <dd class="ms-4">Todas las autoridades que tuvo la unidad, con sus fechas. Las marcadas con <strong>*</strong> o "aprox., importada" se cargaron de los datos anteriores al sistema y su fecha de inicio es aproximada.</dd>
+                        <dt><span class="paso-num">4</span>Dependientes y agentes activos</dt>
+                        <dd class="ms-4">Las unidades que dependen de esta (con un clic se abren) y los agentes que trabajan en ella. La etiqueta "designado en otra unidad" indica que ese agente está transitoriamente a cargo de otra unidad.</dd>
+                        <dt><span class="paso-num">5</span>Trasladar marcados</dt>
+                        <dd class="ms-4">Pasa a otra unidad a los agentes que marques (ver <a href="#trasladar">Trasladar agentes</a>).</dd>
+                        <dt><span class="paso-num">6</span>Historial de la unidad</dt>
+                        <dd class="ms-4">Se despliega con un clic. Muestra, del más nuevo al más viejo, todo lo que le pasó a la unidad: cuándo se creó, cambios de nombre o de dependencia, autoridades y agentes que entraron o salieron. Cada cambio muestra el motivo y quién lo cargó.</dd>
+                        <dt><span class="paso-num">7</span>Acciones</dt>
+                        <dd class="ms-4 mb-0">Los botones para modificar la unidad, que se explican en las secciones siguientes.</dd>
+                    </dl>
+                </div>
+            </div>
+            <div class="alert alert-info small mt-3 mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                Cuando hacés clic en una acción, su formulario aparece <strong>en el lugar del panel</strong>. Al terminar se vuelve al panel. <span class="boton">Cancelar</span> vuelve sin guardar nada. Si el cambio se guardó, arriba del panel aparece un mensaje en verde y el árbol se actualiza solo.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Regla ─── #}
+    <div class="card mb-4 border-warning" id="regla">
+        <div class="card-header py-2 bg-warning-subtle fw-semibold small">Antes de cambiar algo: ¿hay un decreto o una resolución?</div>
+        <div class="card-body p-3">
+            <p>Casi todos los cambios del organigrama los dispone un instrumento legal: una resolución de Presidencia o un decreto. Hay dos formas de cargarlos:</p>
+            <ul>
+                <li><strong>Un cambio suelto</strong> (por ejemplo, designar a una persona): hacelo directamente desde el panel y escribí el instrumento en el campo <strong>Motivo</strong> o elegilo en <strong>Resolución</strong> / <strong>Decreto</strong>.</li>
+                <li><strong>Varios cambios del mismo instrumento</strong>, o cambios de estructura que rigen desde una fecha anterior a hoy: usá primero la <a href="#carga"><strong>Carga por instrumento</strong></a>. Así todos los cambios quedan asociados a ese instrumento y rigen desde su fecha, aunque los cargues días después.</li>
+            </ul>
+            <div class="alert alert-warning small mb-0">
+                <i class="bi bi-exclamation-triangle me-1"></i>
+                Sin carga por instrumento, los cambios de estructura (crear, mover o editar unidades, trasladar agentes) rigen desde el día en que se cargan. Si el decreto es del mes pasado y lo cargás hoy sin carga por instrumento, el organigrama "a una fecha pasada" va a mostrar esos cambios recién desde hoy. Las <strong>designaciones</strong> son la excepción: siempre rigen desde la fecha "Desde" que les pongas.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Designar ─── #}
+    <div class="card mb-4" id="designar">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Designar la autoridad a cargo</div>
+        <div class="card-body p-3">
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/04-designar.png' %}" class="img-fluid border rounded" alt="Formulario Designar a cargo">
+                </div>
+                <div class="col-md-6 small">
+                    <p>Elegí la unidad en el árbol y hacé clic en <span class="boton">Designar</span>, en "Autoridad a cargo". Completá:</p>
+                    <dl>
+                        <dt>Agente</dt>
+                        <dd>Escribí parte del apellido o del nombre y elegilo de la lista. Solo aparecen agentes activos.</dd>
+                        <dt>Carácter</dt>
+                        <dd><strong>Titular</strong>, <strong>Interino</strong> o <strong>A cargo</strong>.</dd>
+                        <dt>Desde</dt>
+                        <dd>El día desde el que está a cargo.</dd>
+                        <dt>Resolución o Decreto</dt>
+                        <dd>El instrumento que lo designa: uno de los dos, no ambos. Si todavía no está, se puede dejar vacío y cargarlo después con el lápiz <i class="bi bi-pencil-square text-primary"></i>.</dd>
+                        <dt>Observaciones</dt>
+                        <dd class="mb-0">Opcional.</dd>
+                    </dl>
+                </div>
+            </div>
+            <p class="mt-3">Al hacer clic en <strong>Designar</strong>, el sistema:</p>
+            <ul>
+                <li><strong>Cierra la designación anterior</strong> el día antes del "Desde" de la nueva. Por eso arriba del formulario te muestra quién está a cargo hoy.</li>
+                <li>Si la persona es <strong>Interino</strong> o <strong>A cargo</strong> y trabaja en otra oficina, le carga una <strong>designación temporal</strong> en esta unidad: sigue perteneciendo a su oficina, pero figura a cargo de esta.</li>
+                <li>Si es <strong>Titular</strong>, le quita la designación temporal que tuviera en esta unidad.</li>
+            </ul>
+            <div class="alert alert-info small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                La fecha "Desde" tiene que ser <strong>posterior</strong> a la de la designación vigente. Si necesitás corregir una designación ya cargada (fechas, persona), avisá a sistemas: desde el editor solo se corrigen el instrumento y las observaciones.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Agregar ─── #}
+    <div class="card mb-4" id="agregar">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Crear una unidad nueva</div>
+        <div class="card-body p-3">
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/05-agregar.png' %}" class="img-fluid border rounded" alt="Formulario Agregar dependiente">
+                </div>
+                <div class="col-md-6 small">
+                    <p>Las unidades nuevas se crean <strong>colgando de la unidad de la que van a depender</strong>:</p>
+                    <ol>
+                        <li>Elegí en el árbol la unidad "madre" (por ejemplo, la Dirección de la que va a depender el Departamento nuevo).</li>
+                        <li>Hacé clic en <span class="boton"><i class="bi bi-plus-lg"></i> Agregar dependiente</span>.</li>
+                        <li>Elegí el <strong>Tipo de unidad</strong>. Solo se ofrecen los niveles más bajos que el de la madre: de una Gerencia puede depender una Dirección o un Departamento, pero no otra Gerencia.</li>
+                        <li>Escribí el <strong>Nombre</strong> y el <strong>CUOF</strong> (obligatorios) y el <strong>UNGI</strong> si lo tiene.</li>
+                        <li>Hacé clic en <strong>Crear</strong>.</li>
+                    </ol>
+                    <p class="mb-0">El sistema crea también la <strong>oficina</strong> de la unidad, para poder asignarle agentes. La unidad nueva queda <em class="text-danger-emphasis">vacante</em> hasta que se le designe una autoridad.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {# ─── Editar ─── #}
+    <div class="card mb-4" id="editar">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Corregir el nombre, CUOF, UNGI o responsabilidad primaria</div>
+        <div class="card-body p-3">
+            <p>Elegí la unidad y hacé clic en <span class="boton"><i class="bi bi-pencil"></i> Editar datos</span>. Se pueden cambiar el nombre, el CUOF, el UNGI y, en las unidades que la tienen, la responsabilidad primaria. Hacé clic en <strong>Guardar</strong>.</p>
+            <p class="mb-0 small text-muted">Para cambiar de quién depende, la autoridad o si está activa, se usan los otros botones, que se explican a continuación.</p>
+        </div>
+    </div>
+
+    {# ─── Mover ─── #}
+    <div class="card mb-4" id="mover">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Cambiar de quién depende una unidad</div>
+        <div class="card-body p-3">
+            <h6 class="fw-semibold">Con el botón</h6>
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/06-mover.png' %}" class="img-fluid border rounded" alt="Formulario Cambiar dependencia">
+                </div>
+                <div class="col-md-6 small">
+                    <ol>
+                        <li>Elegí la unidad que cambia de lugar y hacé clic en <span class="boton"><i class="bi bi-arrow-left-right"></i> Cambiar dependencia</span>.</li>
+                        <li>Arriba se ve de quién depende hoy y cuántas oficinas y agentes se mueven con ella.</li>
+                        <li>En <strong>Pasa a depender de</strong>, elegí la nueva unidad. La lista está agrupada por nivel y solo ofrece niveles más altos que el de la unidad.</li>
+                        <li>Escribí el <strong>Motivo</strong> (por ejemplo, el número de resolución). Es opcional, pero queda en el historial.</li>
+                        <li>Hacé clic en <strong>Cambiar dependencia</strong>.</li>
+                    </ol>
+                    <p class="mb-0">La unidad se mueve <strong>con todo lo que depende de ella</strong>: sus Departamentos, sus oficinas y sus agentes. Los Directorios no se pueden mover.</p>
+                </div>
+            </div>
+            <h6 class="fw-semibold">Arrastrando en el árbol</h6>
+            <p>También se puede <strong>arrastrar</strong> la fila de una unidad con el mouse <span class="paso-num">1</span> y soltarla sobre la unidad de la que va a depender <span class="paso-num">2</span>. La unidad de destino se marca con un recuadro punteado. Solo se puede soltar sobre una unidad de nivel más alto y que esté activa.</p>
+            <img src="{% static 'personalizador/img/ayuda/organigrama/11-arrastrar.png' %}" class="img-fluid border rounded mb-3" alt="Árbol con la Dirección Recursos Humanos arrastrada sobre una Gerencia, que aparece con recuadro punteado">
+            <div class="alert alert-info small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                Soltar la unidad <strong>no</strong> guarda el cambio: abre el mismo formulario de "Cambiar dependencia" con el destino ya elegido. Revisalo y hacé clic en <strong>Cambiar dependencia</strong>, o en <strong>Cancelar</strong> si la soltaste en el lugar equivocado.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Trasladar ─── #}
+    <div class="card mb-4" id="trasladar">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Trasladar agentes a otra unidad</div>
+        <div class="card-body p-3">
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/07-trasladar-marcar.png' %}" class="img-fluid border rounded mb-2" alt="Lista de agentes activos con dos agentes marcados y el botón Trasladar marcados señalado">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/07-trasladar-form.png' %}" class="img-fluid border rounded" alt="Formulario Trasladar agentes">
+                </div>
+                <div class="col-md-6 small">
+                    <ol>
+                        <li>Elegí en el árbol la unidad donde están hoy los agentes.</li>
+                        <li><span class="paso-num">1</span>En "Agentes activos", tildá la casilla de cada agente que se traslada.</li>
+                        <li><span class="paso-num">2</span>Hacé clic en <span class="boton"><i class="bi bi-box-arrow-right"></i> Trasladar marcados</span>.</li>
+                        <li>Revisá la lista de "Agentes elegidos", elegí en <strong>Pasan a</strong> la unidad de destino y escribí el <strong>Motivo</strong>.</li>
+                        <li>Hacé clic en <strong>Trasladar</strong>.</li>
+                    </ol>
+                    <p>A cada agente le cambia la <strong>oficina</strong>. El cambio queda en el historial del agente y en el de las dos unidades.</p>
+                    <p class="mb-0"><strong>Arrastrando:</strong> también se puede arrastrar un agente de la lista del panel y soltarlo sobre una unidad del árbol. Si el agente arrastrado está tildado, se llevan todos los tildados. Igual que con las unidades, al soltar se abre el formulario para confirmar.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {# ─── Reestructurar ─── #}
+    <div class="card mb-4" id="reestructurar">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Fusionar una unidad en otra (reestructurar)</div>
+        <div class="card-body p-3">
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/09-reestructurar.png' %}" class="img-fluid border rounded" alt="Formulario Reestructurar / fusionar">
+                </div>
+                <div class="col-md-6 small">
+                    <p>Cuando una unidad desaparece y otra absorbe su personal, usá <span class="boton"><i class="bi bi-intersect"></i> Reestructurar / fusionar</span> en la unidad que desaparece. En un solo paso:</p>
+                    <ul>
+                        <li>pasa <strong>todos sus agentes activos</strong> a la unidad elegida. Los jubilados, retirados, etc. conservan la oficina que tenían;</li>
+                        <li>pasa también las designaciones temporales que había en ella;</li>
+                        <li>cierra la designación de su autoridad y <strong>la da de baja</strong>.</li>
+                    </ul>
+                    <p>El formulario muestra antes la lista de agentes que se van a trasladar. Completá:</p>
+                    <dl class="mb-0">
+                        <dt>Unidad que la absorbe</dt>
+                        <dd>No puede ser la misma unidad ni una que dependa de ella.</dd>
+                        <dt>Motivo / instrumento</dt>
+                        <dd>Obligatorio. Queda en el historial de cada agente y de la unidad.</dd>
+                        <dt>Fecha</dt>
+                        <dd class="mb-0">La fecha de la baja.</dd>
+                    </dl>
+                </div>
+            </div>
+            <div class="alert alert-warning small mt-3 mb-0">
+                <i class="bi bi-exclamation-triangle me-1"></i>
+                Si la unidad todavía tiene <strong>unidades dependientes activas</strong> (aparece un aviso amarillo, como en la imagen), los agentes se trasladan igual, pero la unidad <strong>queda activa</strong> y conserva su autoridad. Para que se dé de baja, primero <a href="#mover">cambiá la dependencia</a> de esas unidades o dalas de baja.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Baja ─── #}
+    <div class="card mb-4" id="baja">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Dar de baja o reactivar una unidad</div>
+        <div class="card-body p-3">
+            <p>Una unidad que ya no existe y no tiene personal se da de baja con <span class="boton boton-rojo"><i class="bi bi-archive"></i> Dar de baja</span>. Indicá la <strong>Fecha de baja</strong> y el <strong>Motivo</strong>.</p>
+            <ul>
+                <li>La unidad deja de ofrecerse en los formularios del sistema, pero los viáticos, licencias e historial que ya la nombran la siguen mostrando.</li>
+                <li>Si tenía una autoridad a cargo, su designación se cierra en esa fecha.</li>
+                <li>No se borra nada: se puede ver con "Mostrar dadas de baja".</li>
+            </ul>
+            <p>No se puede dar de baja una unidad que todavía tiene <strong>agentes activos</strong> o <strong>unidades dependientes activas</strong>. En ese caso, el formulario muestra qué falta resolver:</p>
+            <img src="{% static 'personalizador/img/ayuda/organigrama/08-baja-bloqueada.png' %}" class="img-fluid border rounded mb-3 img-angosta" alt="Aviso Todavía no se puede dar de baja, con los departamentos y agentes que lo impiden">
+            <p>Primero <a href="#trasladar">trasladá los agentes</a> y <a href="#mover">cambiá de dependencia</a> (o da de baja) las unidades dependientes. Si toda la unidad pasa a otra, es más rápido <a href="#reestructurar">fusionarla</a>.</p>
+            <p class="mb-0"><strong>Reactivar:</strong> activá "Mostrar dadas de baja", elegí la unidad y hacé clic en <span class="boton" style="border-color:var(--bs-success);color:var(--bs-success)"><i class="bi bi-arrow-counterclockwise"></i> Reactivar</span>. Solo se puede si la unidad de la que depende está activa. La unidad vuelve <em>vacante</em>: hay que designarle una autoridad.</p>
+        </div>
+    </div>
+
+    {# ─── Vacantes ─── #}
+    <div class="card mb-4" id="vacantes">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Ver las unidades vacantes</div>
+        <div class="card-body p-3">
+            <div class="row g-3">
+                <div class="col-md-7">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/10-vacantes.png' %}" class="img-fluid border rounded" alt="Lista de unidades vacantes con botones Designar">
+                </div>
+                <div class="col-md-5 small">
+                    <p>El botón <span class="boton boton-rojo"><i class="bi bi-person-exclamation"></i> Vacantes</span>, arriba del árbol, muestra en el panel las unidades activas <strong>sin autoridad designada</strong>, en el orden del organigrama.</p>
+                    <p>Para cada una indica de quién depende, desde cuándo está vacante y quién estuvo a cargo antes (o "Sin designaciones registradas"), y cuántos agentes tiene.</p>
+                    <p class="mb-0">Con el botón <span class="boton">Designar</span> de cada fila se carga la autoridad directamente. Con el nombre de la unidad se abre su panel.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {# ─── Fecha ─── #}
+    <div class="card mb-4" id="fecha">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Ver el organigrama como era en una fecha pasada</div>
+        <div class="card-body p-3">
+            <p><span class="paso-num">1</span>Arriba a la derecha, en <strong>Ver al</strong>, elegí la fecha y hacé clic en <strong>Ver</strong>.</p>
+            <img src="{% static 'personalizador/img/ayuda/organigrama/12-fecha-pasada.png' %}" class="img-fluid border rounded mb-3" alt="Editor mostrando el organigrama al 01/08/2026, con el aviso celeste de solo lectura y el panel histórico">
+            <ul>
+                <li><span class="paso-num">2</span>Un aviso celeste indica que se está viendo el organigrama a esa fecha. Muestra qué unidades existían, de quién dependían y quién estaba designado a cargo ese día.</li>
+                <li><span class="paso-num">3</span>El panel de cada unidad muestra sus datos de ese día. Con "Ver la unidad hoy" se vuelve a la unidad actual.</li>
+                <li>El botón <span class="boton">Vacantes</span> lista las unidades vacantes a esa fecha.</li>
+                <li>Es <strong>solo lectura</strong>: no aparecen los botones de las acciones ni se puede arrastrar.</li>
+                <li>Para volver, hacé clic en <span class="boton">Volver a hoy</span>.</li>
+            </ul>
+            <div class="alert alert-info small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                Solo se puede ir hasta el día en que se empezó a registrar el organigrama en el sistema. Si elegís una fecha anterior, aparece un aviso y se muestra el organigrama de hoy. Para las fechas en que todavía no se registraban los movimientos de agentes, la cantidad de agentes es aproximada (lo indica el aviso).
+            </div>
+        </div>
+    </div>
+
+    {# ─── Carga por instrumento ─── #}
+    <div class="card mb-4" id="carga">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Carga por instrumento: cargar un decreto o una resolución</div>
+        <div class="card-body p-3">
+            <p>Cuando un decreto o una resolución dispone una nueva estructura o varios cambios juntos (crear unidades, mover otras, designar autoridades, trasladar personal), conviene cargarlo como una <strong>carga por instrumento</strong>. Mientras la carga está abierta, todo lo que hagas en el editor:</p>
+            <ul>
+                <li>queda con ese instrumento como motivo;</li>
+                <li><strong>rige desde la fecha de vigencia</strong> del instrumento, aunque lo cargues días después;</li>
+                <li>queda agrupado, para revisarlo al final contra el instrumento.</li>
+            </ul>
+
+            <h6 class="fw-semibold mt-3">Paso 1 — Empezar la carga</h6>
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/13-carga-form.png' %}" class="img-fluid border rounded" alt="Formulario Carga por instrumento completo">
+                </div>
+                <div class="col-md-6 small">
+                    <p>Hacé clic en <span class="boton"><i class="bi bi-file-earmark-text"></i> Carga por instrumento</span>, arriba a la derecha del editor. En el panel:</p>
+                    <ol>
+                        <li><span class="paso-num">1</span>Elegí el instrumento en <strong>Resolución</strong> o en <strong>Decreto</strong>, si ya está cargado en el sistema.</li>
+                        <li><span class="paso-num">2</span>Si no está cargado (por ejemplo, un decreto provincial), escribilo en <strong>Otro instrumento</strong>. Completá uno solo de los tres.</li>
+                        <li><span class="paso-num">3</span>En <strong>Vigencia desde</strong>, poné la fecha desde la que rige el instrumento. No puede ser posterior a hoy.</li>
+                        <li><span class="paso-num">4</span>Hacé clic en <strong>Empezar la carga</strong>.</li>
+                    </ol>
+                    <p class="mb-0">Debajo del formulario aparecen las <strong>cargas anteriores</strong>. Con un clic se ve el resumen de cada una.</p>
+                </div>
+            </div>
+
+            <h6 class="fw-semibold">Paso 2 — Hacer los cambios</h6>
+            <p>La página se recarga y aparece un aviso amarillo con la carga en curso <span class="paso-num">1</span>:</p>
+            <img src="{% static 'personalizador/img/ayuda/organigrama/14-carga-en-curso.png' %}" class="img-fluid border rounded mb-3" alt="Aviso amarillo Carga en curso con los botones Ver lo cargado y Terminar la carga">
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <img src="{% static 'personalizador/img/ayuda/organigrama/15-carga-precargado.png' %}" class="img-fluid border rounded" alt="Formulario Trasladar agentes con el motivo ya completado con el instrumento de la carga">
+                </div>
+                <div class="col-md-6 small">
+                    <p>Ahora hacé los cambios que dispone el instrumento, con los mismos botones de siempre. Los formularios ya vienen completos con los datos de la carga: el <strong>Motivo</strong> con el instrumento (en la imagen, <span class="paso-num">1</span>), las fechas con la vigencia y la Resolución o Decreto de las designaciones. Podés cambiarlos si hace falta.</p>
+                    <p class="mb-0">Con <span class="paso-num">2</span> <strong>Ver lo cargado</strong> se abre en otra pestaña el resumen de lo que llevás cargado.</p>
+                </div>
+            </div>
+
+            <h6 class="fw-semibold">Paso 3 — Terminar y revisar</h6>
+            <p>Cuando terminaste, hacé clic en <span class="paso-num">3</span> <strong>Terminar la carga</strong>, en el aviso amarillo. Se abre el resumen de la carga:</p>
+            <img src="{% static 'personalizador/img/ayuda/organigrama/16-carga-resumen.png' %}" class="img-fluid border rounded mb-3" alt="Resumen de la carga con las unidades creadas, autoridades designadas y traslados de agentes">
+            <p>El resumen muestra las <strong>unidades</strong> que cambiaron (y qué les pasó), las <strong>autoridades designadas</strong> y los <strong>traslados de agentes</strong>. Compará contra el instrumento que no falte ni sobre nada. Con <span class="paso-num">1</span> <strong>Ver el organigrama a la vigencia</strong> se ve cómo quedó la estructura desde esa fecha.</p>
+            <div class="alert alert-warning small mb-0">
+                <i class="bi bi-exclamation-triangle me-1"></i>
+                La carga es <strong>tuya y de esta sesión</strong>: otra persona que use el editor al mismo tiempo no la ve, y si cerrás la sesión deja de estar en curso. Terminala siempre antes de salir del sistema. Si te olvidaste, lo que alcanzaste a cargar ya quedó con el instrumento y la vigencia: empezá una carga nueva con el mismo instrumento para seguir. En "Cargas anteriores", la que no se terminó aparece como <span class="text-warning-emphasis">abierta</span>.
+            </div>
+        </div>
+    </div>
+
+    {# ─── Permisos ─── #}
+    <div class="card mb-4" id="permisos">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Si no ves un botón</div>
+        <div class="card-body p-3">
+            <p>Cada botón aparece solo si tu usuario tiene permiso para esa acción. Por ejemplo, alguien puede ver el organigrama sin poder modificarlo, o designar autoridades sin poder trasladar agentes.</p>
+            <p>Además, algunos botones no aparecen por el estado de la unidad:</p>
+            <ul class="mb-3">
+                <li>En una unidad <strong>dada de baja</strong> solo aparece <strong>Reactivar</strong> (y Editar datos).</li>
+                <li>Los <strong>Directorios</strong> no tienen "Cambiar dependencia".</li>
+                <li>"Trasladar marcados" aparece solo si la unidad tiene agentes.</li>
+                <li>Viendo una <strong>fecha pasada</strong> no aparece ninguna acción.</li>
+                <li>"Carga por instrumento" no aparece mientras ya tenés una carga en curso.</li>
+            </ul>
+            <p class="mb-0">Si te falta un permiso que necesitás para tu tarea, pedilo al área de sistemas.</p>
+        </div>
+    </div>
+
+    {# ─── FAQ ─── #}
+    <div class="card mb-4" id="faq">
+        <div class="card-header py-2 bg-body-tertiary fw-semibold small">Preguntas frecuentes</div>
+        <div class="card-body p-3">
+            <dl class="mb-0">
+                <dt>Me equivoqué al designar a una persona. ¿Cómo lo deshago?</dt>
+                <dd class="mb-3">Si te equivocaste solo en el instrumento, corregilo con el lápiz <i class="bi bi-pencil-square text-primary"></i> al lado de la designación. Si te equivocaste en la persona o en la fecha, avisá a sistemas: no lo cargues "encima" con otra designación, porque quedaría registrado como si la persona equivocada hubiera estado a cargo.</dd>
+
+                <dt>Al designar aparece "la nueva tiene que ser posterior".</dt>
+                <dd class="mb-3">La fecha "Desde" tiene que ser posterior a la de quien está a cargo hoy, que aparece arriba del formulario. Revisá la fecha. Si la designación vigente está mal cargada, avisá a sistemas.</dd>
+
+                <dt>Moví una unidad al lugar equivocado.</dt>
+                <dd class="mb-3">Usá "Cambiar dependencia" de nuevo para devolverla a donde estaba. En el Motivo, aclará que es una corrección. Los dos movimientos quedan en el historial.</dd>
+
+                <dt>Trasladé un agente por error.</dt>
+                <dd class="mb-3">Elegí la unidad a la que lo pasaste, tildalo y trasladalo de vuelta, aclarando en el Motivo que es una corrección.</dd>
+
+                <dt>Di de baja una unidad que no correspondía.</dt>
+                <dd class="mb-3">Activá "Mostrar dadas de baja", elegila y hacé clic en Reactivar. Después volvé a designarle la autoridad: la baja había cerrado su designación.</dd>
+
+                <dt>Quiero cargar un decreto que entra en vigencia la semana que viene.</dt>
+                <dd class="mb-3">La vigencia de una carga no puede ser posterior a hoy. Esperá a que llegue la fecha de vigencia y cargalo ese día o después: la carga por instrumento hace que rija desde la fecha correcta, aunque la cargues tarde.</dd>
+
+                <dt>Hice cambios sin abrir la carga por instrumento y el decreto era del mes pasado.</dt>
+                <dd class="mb-3">Los cambios valen, pero los de estructura y los traslados figuran desde el día en que los cargaste (las designaciones, desde su fecha "Desde"). Si es importante que el organigrama "a una fecha pasada" los muestre desde la vigencia del decreto, consultá con sistemas.</dd>
+
+                <dt>Una unidad muestra el triángulo amarillo de "más de una oficina activa".</dt>
+                <dd class="mb-3">Es un problema de datos que viene de antes del editor. No afecta lo que hagas, pero avisá a sistemas para que lo corrijan.</dd>
+
+                <dt>Una autoridad figura con "(aprox., importada)" o "sin instrumento".</dt>
+                <dd class="mb-3">Se cargó de los datos anteriores al editor y no se sabe la fecha exacta ni el instrumento. Si tenés el instrumento, cargalo con el lápiz <i class="bi bi-pencil-square text-primary"></i>.</dd>
+
+                <dt>Arrastré una unidad y no pasó nada.</dt>
+                <dd class="mb-0">Solo se puede soltar sobre una unidad <strong>activa</strong> de nivel <strong>más alto</strong> que no sea su madre actual: un Departamento sobre una Dirección, Gerencia o Directorio; una Dirección sobre una Gerencia o un Directorio, etc. Si el destino no se marca con el recuadro punteado, no se puede soltar ahí. Tampoco se puede arrastrar viendo una fecha pasada.</dd>
+            </dl>
+        </div>
+    </div>
+
+</div>
+{% endblock content %}
