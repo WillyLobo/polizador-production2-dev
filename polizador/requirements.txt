@@ -95,10 +95,8 @@ google-api-core[grpc]==2.45.0
     #   -r requirements.in
     #   google-cloud-bigquery
     #   google-cloud-core
-    #   google-cloud-documentai
     #   google-cloud-storage
     #   google-cloud-storage-control
-    #   google-cloud-vision
     #   pandas-gbq
 google-auth[pyopenssl]==2.63.3
     # via
@@ -107,10 +105,8 @@ google-auth[pyopenssl]==2.63.3
     #   google-auth-oauthlib
     #   google-cloud-bigquery
     #   google-cloud-core
-    #   google-cloud-documentai
     #   google-cloud-storage
     #   google-cloud-storage-control
-    #   google-cloud-vision
     #   pandas-gbq
     #   pydata-google-auth
 google-auth-oauthlib==1.4.0
@@ -124,16 +120,12 @@ google-cloud-core==2.6.0
     # via
     #   google-cloud-bigquery
     #   google-cloud-storage
-google-cloud-documentai==3.17.0
-    # via -r requirements.in
 google-cloud-storage==3.17.3
     # via
     #   -r requirements.in
     #   gcsfs
 google-cloud-storage-control==1.12.0
     # via gcsfs
-google-cloud-vision==3.16.0
-    # via -r requirements.in
 google-crc32c==1.8.0
     # via
     #   google-cloud-storage
@@ -154,9 +146,7 @@ grpc-google-iam-v1==0.14.4
 grpcio==1.81.0
     # via
     #   google-api-core
-    #   google-cloud-documentai
     #   google-cloud-storage-control
-    #   google-cloud-vision
     #   googleapis-common-protos
     #   grpc-google-iam-v1
     #   grpcio-status
@@ -240,15 +230,11 @@ propcache==0.5.2
 proto-plus==1.28.0
     # via
     #   google-api-core
-    #   google-cloud-documentai
     #   google-cloud-storage-control
-    #   google-cloud-vision
 protobuf==7.35.0
     # via
     #   google-api-core
-    #   google-cloud-documentai
     #   google-cloud-storage-control
-    #   google-cloud-vision
     #   googleapis-common-protos
     #   grpc-google-iam-v1
     #   grpcio-status
