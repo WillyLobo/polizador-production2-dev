@@ -280,7 +280,7 @@ pytest-django==4.14.0
     # via -r requirements.in
 pytest-xdist==3.8.0
     # via -r requirements.in
-python-dateutil==2.9.0.post0
+python-dateutil==4.0.0
     # via
     #   -r requirements.in
     #   google-cloud-bigquery
@@ -306,8 +306,6 @@ requests-oauthlib==2.0.0
     # via google-auth-oauthlib
 sentry-sdk==2.72.0
     # via -r requirements.in
-six==1.17.0
-    # via python-dateutil
 sqlparse==0.6.0
     # via
     #   django
@@ -325,7 +323,9 @@ typing-extensions==4.15.0
 typing-inspection==0.4.2
     # via pydantic
 tzdata==2026.6
-    # via -r requirements.in
+    # via
+    #   -r requirements.in
+    #   python-dateutil
 urllib3==2.8.0
     # via
     #   django-anymail
