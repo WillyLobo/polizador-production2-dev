@@ -3,7 +3,7 @@ Django==6.1.4
 django-allauth==65.23.1
 django-anymail==15.3
 django-auth-ldap==5.4.0
-django-debug-toolbar==8.0.0
+django-debug-toolbar==9.0.0
 django-environ==0.14.0
 django-import-export==4.4.6
 django-ninja==1.8.0
