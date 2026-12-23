@@ -213,6 +213,19 @@ def dias_licencia_ordinaria_correspondientes(agente, anio):
     return 49
 
 
+def dias_computados(registro):
+    """Días que un LicenciaPermiso descuenta del cupo de su período: su
+    `licenciapermiso_cantidad`, salvo que tenga un CorteLicencia. En ese caso cuentan
+    los días gozados MÁS el saldo pendiente: ese saldo queda reservado en el corte
+    para las fracciones que lo consumen (que por eso no vuelven a descontar), así
+    que no vuelve al pozo del período. Solo vuelve al pozo lo que el corte no
+    reservó (cantidad - gozados - pendientes)."""
+    corte = getattr(registro, "corte", None)
+    if corte is not None:
+        return corte.cortelicencia_dias_gozados + corte.cortelicencia_dias_pendientes
+    return registro.licenciapermiso_cantidad
+
+
 def _cantidad_registrada(agente, tipo, anio):
     """Suma cruda de LicenciaPermiso no anuladas de `tipo` cuya fecha_desde cae en
     `anio`, sin aplicar ninguna regla de re-imputación entre años calendario. Se usa
@@ -221,9 +234,7 @@ def _cantidad_registrada(agente, tipo, anio):
 
     Las fracciones que consumen el saldo de un CorteLicencia (`licenciapermiso_saldo_de_corte`)
     quedan afuera: no consumen el cupo del año en que se usan, sino el saldo ya
-    descontado del cupo del año de la licencia original. El registro que fue cortado
-    cuenta, a su vez, solo los días efectivamente gozados (`corte.cortelicencia_dias_gozados`)
-    en vez de su `licenciapermiso_cantidad` completa."""
+    descontado del cupo del año de la licencia original (ver `dias_computados`)."""
     registros = LicenciaPermiso.objects.filter(
         licenciapermiso_agente=agente,
         licenciapermiso_tipo=tipo,
@@ -231,10 +242,7 @@ def _cantidad_registrada(agente, tipo, anio):
         licenciapermiso_saldo_de_corte__isnull=True,
         licenciapermiso_fecha_desde__year=anio,
     ).select_related("corte")
-    return sum(
-        registro.corte.cortelicencia_dias_gozados if hasattr(registro, "corte") else registro.licenciapermiso_cantidad
-        for registro in registros
-    )
+    return sum(dias_computados(registro) for registro in registros)
 
 
 def _cantidad_registrada_periodo(agente, tipo, periodo):
@@ -248,10 +256,7 @@ def _cantidad_registrada_periodo(agente, tipo, periodo):
         licenciapermiso_saldo_de_corte__isnull=True,
         licenciapermiso_periodo=periodo,
     ).select_related("corte")
-    return sum(
-        registro.corte.cortelicencia_dias_gozados if hasattr(registro, "corte") else registro.licenciapermiso_cantidad
-        for registro in registros
-    )
+    return sum(dias_computados(registro) for registro in registros)
 
 
 def dias_usados(agente, tipo, anio):

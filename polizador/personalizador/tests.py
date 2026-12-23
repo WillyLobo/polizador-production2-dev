@@ -132,9 +132,10 @@ class BalanceTipoTest(TestCase):
 
 
 class CorteLicenciaTest(TestCase):
-    """Corte de una Licencia Anual: los días gozados antes del reintegro cuentan para
-    el balance del año de la licencia; el saldo pendiente no se descuenta hasta que se
-    use, y las fracciones que lo consumen no vuelven a descontar del cupo anual."""
+    """Corte de una Licencia Anual: los días gozados antes del reintegro y el saldo
+    pendiente cuentan para el balance del período de la licencia (el saldo queda
+    reservado en el corte, no vuelve al pozo), y las fracciones que lo consumen no
+    vuelven a descontar del cupo anual."""
 
     def setUp(self):
         genero = GeneroAgente.objects.create(generoagente_nombre="Test")
@@ -171,9 +172,13 @@ class CorteLicenciaTest(TestCase):
             cortelicencia_fecha_vencimiento=date(2025, 4, 30),
         )
 
-    def test_dias_usados_cuenta_solo_los_gozados_antes_del_corte(self):
+    def test_dias_usados_cuenta_gozados_mas_saldo_pendiente(self):
         self._corte()
-        self.assertEqual(dias_usados(self.agente, self.tipo_anual, 2024), 10)
+        self.assertEqual(dias_usados(self.agente, self.tipo_anual, 2024), 21)
+
+    def test_dias_no_reservados_por_el_corte_vuelven_al_periodo(self):
+        self._corte(dias_gozados=10, dias_pendientes=5)
+        self.assertEqual(dias_usados(self.agente, self.tipo_anual, 2024), 15)
 
     def test_dias_restantes_baja_al_cargar_una_fraccion(self):
         corte = self._corte()
@@ -191,7 +196,20 @@ class CorteLicenciaTest(TestCase):
             licenciapermiso_fecha_desde=date(2025, 2, 1), licenciapermiso_cantidad=3,
             licenciapermiso_saldo_de_corte=corte,
         )
-        self.assertEqual(dias_usados(self.agente, self.tipo_anual, 2024), 10)
+        self.assertEqual(dias_usados(self.agente, self.tipo_anual, 2024), 21)
+
+    def test_saldo_usado_no_vuelve_a_quedar_disponible(self):
+        """El saldo de un corte ya usado como fracción no aparece de nuevo como
+        disponible del período (antes se contaba dos veces)."""
+        corte = self._corte()
+        LicenciaPermiso.objects.create(
+            licenciapermiso_agente=self.agente, licenciapermiso_tipo=self.tipo_anual,
+            licenciapermiso_fecha_desde=date(2025, 2, 1), licenciapermiso_cantidad=11,
+            licenciapermiso_saldo_de_corte=corte,
+        )
+        balance = balance_tipo(self.agente, self.tipo_anual, 2024)
+        self.assertEqual(balance["disponibles"], balance["correspondientes"] - 21)
+        self.assertEqual(corte.dias_restantes, 0)
 
     def test_fraccion_puede_cruzar_al_ano_calendario_siguiente(self):
         corte = self._corte()
@@ -473,6 +491,75 @@ class AdelantoBloqueadoPorSaldoPendienteTest(TestCase):
         )
         adelanto.full_clean()  # no debe levantar ValidationError
         adelanto.save()
+
+
+class CupoLicenciaAnualTest(TestCase):
+    """Art. 7: una Licencia Anual no puede superar lo que queda del cupo de su
+    período, que comparte con los adelantos del Art. 10."""
+
+    def setUp(self):
+        genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+        self.agente = Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos="Gomez",
+            sexo=genero, dni=30222333, cuil="27302223334",
+            fecha_ingreso=date(2019, 9, 1),  # 7 años al 31/12/2026 -> 28 días
+        )
+        self.tipo_anual = TipoLicenciaPermiso.objects.create(
+            tipolicenciapermiso_categoria="LOR", tipolicenciapermiso_nombre="Anual",
+            tipolicenciapermiso_unidad="DC", tipolicenciapermiso_tope_periodo="VAR",
+        )
+        self.tipo_adelantada = TipoLicenciaPermiso.objects.create(
+            tipolicenciapermiso_categoria="LOR", tipolicenciapermiso_nombre="Anual Proporcional",
+            tipolicenciapermiso_unidad="DC", tipolicenciapermiso_tope_periodo="VAR",
+        )
+        for anio in (2026, 2027):
+            PeriodoLicencia.objects.create(
+                periodolicencia_categoria="LOR_ANUAL", periodolicencia_anio=anio,
+                periodolicencia_apertura=date(anio, 12, 15), periodolicencia_fecha_limite_solicitud=date(anio + 1, 3, 31),
+            )
+
+    def _licencia(self, tipo, fecha_desde, cantidad, **extra):
+        licencia = LicenciaPermiso(
+            licenciapermiso_agente=self.agente, licenciapermiso_tipo=tipo,
+            licenciapermiso_fecha_desde=fecha_desde, licenciapermiso_cantidad=cantidad, **extra,
+        )
+        licencia.full_clean()
+        licencia.save()
+        return licencia
+
+    def test_anual_dentro_del_cupo(self):
+        self._licencia(self.tipo_anual, date(2027, 1, 4), 28)
+
+    def test_anual_que_supera_el_cupo_es_rechazada(self):
+        with self.assertRaises(ValidationError):
+            self._licencia(self.tipo_anual, date(2027, 1, 4), 29)
+
+    def test_anual_descuenta_el_adelanto_del_mismo_periodo(self):
+        self._licencia(self.tipo_adelantada, date(2026, 10, 13), 2)
+        with self.assertRaises(ValidationError):
+            self._licencia(self.tipo_anual, date(2027, 1, 4), 28)
+        self._licencia(self.tipo_anual, date(2027, 1, 4), 26)
+
+    def test_editar_una_anual_no_cuenta_dos_veces_sus_propios_dias(self):
+        licencia = self._licencia(self.tipo_anual, date(2027, 1, 4), 20)
+        licencia.licenciapermiso_cantidad = 28
+        licencia.full_clean()
+
+    def test_corte_y_fraccion_agotan_el_cupo(self):
+        """Caso real: adelanto de 2, Anual de 26 cortada (21 gozados + 5 pendientes),
+        fracción de 5 con el saldo: no queda nada disponible."""
+        self._licencia(self.tipo_adelantada, date(2026, 10, 13), 2)
+        licencia = self._licencia(self.tipo_anual, date(2027, 1, 4), 26)
+        corte = CorteLicencia.objects.create(
+            cortelicencia_licencia=licencia, cortelicencia_fecha_reintegro=date(2027, 1, 24),
+            cortelicencia_dias_gozados=21, cortelicencia_dias_pendientes=5,
+            cortelicencia_fecha_vencimiento=date(2027, 12, 14),
+        )
+        self._licencia(self.tipo_anual, date(2027, 3, 27), 5, licenciapermiso_saldo_de_corte=corte)
+        balance = balance_tipo(self.agente, self.tipo_anual, 2026)
+        self.assertEqual((balance["correspondientes"], balance["usados"], balance["disponibles"]), (28, 28, 0))
+        with self.assertRaises(ValidationError):
+            self._licencia(self.tipo_anual, date(2027, 2, 15), 1)
 
 
 class LicenciaInviernoTest(TestCase):

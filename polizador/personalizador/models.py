@@ -1408,8 +1408,8 @@ class LicenciaPermiso(models.Model):
         if (self.licenciapermiso_tipo_id and self.licenciapermiso_agente_id and self.licenciapermiso_fecha_desde
                 and self.licenciapermiso_cantidad is not None and not self.licenciapermiso_anulada):
             from personalizador.licencias import (
-                LICENCIA_ANUAL_ADELANTADA_NOMBRE, balance_tipo,
-                resolver_periodo_para_licencia, get_or_create_periodo_agente,
+                LICENCIA_ANUAL_ADELANTADA_NOMBRE, LICENCIA_ANUAL_ORDINARIA_NOMBRE, balance_tipo,
+                dias_computados, resolver_periodo_para_licencia, get_or_create_periodo_agente,
             )
 
             tipo = self.licenciapermiso_tipo
@@ -1418,6 +1418,29 @@ class LicenciaPermiso(models.Model):
                 self.licenciapermiso_periodo = periodo
                 if periodo.periodolicencia_categoria == "LOR_ANUAL":
                     get_or_create_periodo_agente(self.licenciapermiso_agente, periodo)
+
+            sin_fecha_ingreso = (
+                "El agente no tiene cargada la fecha de ingreso, por lo que no se puede "
+                "calcular su cupo de licencia anual. Cárguela en la ficha del agente y "
+                "vuelva a intentar."
+            )
+
+            # Art. 7: una Anual no puede superar lo que queda del cupo de su período
+            # (que comparte con los adelantos del Art. 10). Las fracciones de un
+            # corte se validan arriba contra el saldo del corte, no contra el cupo.
+            if (tipo.tipolicenciapermiso_categoria == "LOR" and tipo.tipolicenciapermiso_nombre == LICENCIA_ANUAL_ORDINARIA_NOMBRE
+                    and periodo is not None and not self.licenciapermiso_saldo_de_corte_id):
+                disponible = balance_tipo(self.licenciapermiso_agente, tipo, periodo.periodolicencia_anio)["disponibles"]
+                if self.pk:
+                    # Al editar, lo que este mismo registro ya descontaba del período vuelve al disponible.
+                    anterior = LicenciaPermiso.objects.filter(pk=self.pk).select_related("corte").first()
+                    if (anterior and not anterior.licenciapermiso_anulada and not anterior.licenciapermiso_saldo_de_corte_id
+                            and anterior.licenciapermiso_periodo_id == periodo.pk):
+                        disponible += dias_computados(anterior)
+                if dias_computados(self) > disponible:
+                    if not self.licenciapermiso_agente.fecha_ingreso:
+                        raise ValidationError({"licenciapermiso_cantidad": sin_fecha_ingreso})
+                    raise ValidationError({"licenciapermiso_cantidad": f"Supera el cupo disponible del período {periodo} ({max(disponible, 0)})."})
 
             if tipo.tipolicenciapermiso_categoria == "LOR" and tipo.tipolicenciapermiso_nombre == LICENCIA_ANUAL_ADELANTADA_NOMBRE:
                 anio = self.licenciapermiso_fecha_desde.year
@@ -1430,11 +1453,7 @@ class LicenciaPermiso(models.Model):
                             disponible += anterior[0]
                     if self.licenciapermiso_cantidad > disponible:
                         if not self.licenciapermiso_agente.fecha_ingreso:
-                            raise ValidationError({"licenciapermiso_cantidad": (
-                                "El agente no tiene cargada la fecha de ingreso, por lo que no se puede "
-                                "calcular su cupo de licencia anual. Cárguela en la ficha del agente y "
-                                "vuelva a intentar."
-                            )})
+                            raise ValidationError({"licenciapermiso_cantidad": sin_fecha_ingreso})
                         raise ValidationError({"licenciapermiso_cantidad": f"Supera el cupo disponible para adelantar ({disponible})."})
 
                 # No permitir adelantar contra el período de este fecha_desde (P)
