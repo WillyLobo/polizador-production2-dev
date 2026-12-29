@@ -231,9 +231,9 @@
                     <tr>
                         <td class="small">{{fila.tipo.tipolicenciapermiso_nombre}}</td>
                         <td class="small">{{fila.tipo.get_tipolicenciapermiso_categoria_display}}</td>
-                        <td class="small text-end">{{fila.correspondientes|default:"—"}}</td>
+                        <td class="small text-end">{{fila.correspondientes|default_if_none:"—"}}</td>
                         <td class="small text-end">{{fila.usados}}</td>
-                        <td class="small text-end {% if fila.disponibles is not None and fila.disponibles < 0 %}text-danger fw-bold{% endif %}">{{fila.disponibles|default:"—"}}</td>
+                        <td class="small text-end {% if fila.disponibles is not None and fila.disponibles < 0 %}text-danger fw-bold{% endif %}">{{fila.disponibles|default_if_none:"—"}}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

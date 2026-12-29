@@ -651,6 +651,26 @@ class RecalcularCupoTest(TestCase):
         self.assertEqual(self.client.post(self.url, {"guardado": "28", "calculado": "42"}).status_code, 403)
         self.assertEqual(self._dias(), 28)
 
+    def test_cero_no_se_muestra_como_sin_tope(self):
+        """0 dias se muestra como "0"; el "—" queda solo para los tipos sin tope."""
+        import re
+        self.snapshot.delete()
+        Agente.objects.filter(pk=self.agente.pk).update(fecha_ingreso=None)
+        TipoLicenciaPermiso.objects.get_or_create(
+            tipolicenciapermiso_categoria="LOR", tipolicenciapermiso_nombre="Anual")
+        TipoLicenciaPermiso.objects.create(
+            tipolicenciapermiso_categoria="LOR", tipolicenciapermiso_nombre="Prueba sin tope")
+        self.client.force_login(UserModel.objects.create_superuser("admin", "admin@example.com", "x"))
+        for url in (self.control, reverse("personalizador:ficha-agente", args=[self.agente.pk])):
+            html = self.client.get(url).content.decode()
+            filas = {}
+            for fila in re.findall(r"<tr>(.*?)</tr>", html, re.S):
+                celdas = [c.strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", fila, re.S)]
+                if celdas:
+                    filas[celdas[0]] = celdas[-3:]
+            self.assertEqual(filas["Anual"], ["0", "0", "0"], url)
+            self.assertEqual(filas["Prueba sin tope"], ["—", "0", "—"], url)
+
 
 class LicenciaInviernoTest(TestCase):
     """Anual de Invierno usa su propia categoría de PeriodoLicencia (turnos fijos

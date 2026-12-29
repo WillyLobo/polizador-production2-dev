@@ -59,9 +59,9 @@
             <td>{{ fila.tipo.tipolicenciapermiso_nombre }}</td>
             <td>{{ fila.tipo.get_tipolicenciapermiso_categoria_display }}</td>
             <td>{{ fila.tipo.get_tipolicenciapermiso_unidad_display }}</td>
-            <td class="text-end">{{ fila.correspondientes|default:"—" }}</td>
+            <td class="text-end">{{ fila.correspondientes|default_if_none:"—" }}</td>
             <td class="text-end">{{ fila.usados }}</td>
-            <td class="text-end {% if fila.disponibles is not None and fila.disponibles < 0 %}text-danger fw-bold{% endif %}">{{ fila.disponibles|default:"—" }}</td>
+            <td class="text-end {% if fila.disponibles is not None and fila.disponibles < 0 %}text-danger fw-bold{% endif %}">{{ fila.disponibles|default_if_none:"—" }}</td>
           </tr>
           {% endfor %}
         </tbody>
