@@ -138,6 +138,7 @@ licenciapermiso_patterns = [
 	path("licencias/<pk>/resolucion/texto", editar_texto_resolucion_licencia, name="resolucion-licenciapermiso-texto"),
 	path("licencias/<pk>/resolucion/docx", resolucion_licencia_docx, name="resolucion-licenciapermiso-docx"),
 	path("licencias/control/agente/<pk>", ControlLicenciasAgente, name="control-licencias-agente"),
+	path("licencias/control/agente/<int:pk>/recalcular-cupo/<int:anio>/", recalcular_cupo_agente, name="recalcular-cupo-agente"),
 ]
 cortelicencia_patterns = [
 	path("licencias/<licenciapermiso_pk>/corte/crear/", CrearCorteLicencia.as_view(), name="crear-cortelicencia"),

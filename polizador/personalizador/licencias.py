@@ -134,6 +134,30 @@ def get_or_create_periodo_agente(agente, periodo):
     )[0]
 
 
+def cupo_congelado(agente, anio):
+    """Compara el cupo congelado de `agente` en el período Anual `anio` con el que
+    corresponde según su legajo actual. Devuelve None si no hay nada congelado (en ese
+    caso el cupo ya se calcula en vivo).
+
+    `desactualizado` es siempre False sin `agente.fecha_ingreso`: el cálculo daría 0
+    días y no es un cupo válido por el cual reemplazar al congelado."""
+    snapshot = PeriodoLicenciaAgente.objects.filter(
+        periodolicenciaagente_agente=agente,
+        periodolicenciaagente_periodo__periodolicencia_categoria="LOR_ANUAL",
+        periodolicenciaagente_periodo__periodolicencia_anio=anio,
+    ).select_related("periodolicenciaagente_periodo").first()
+    if snapshot is None:
+        return None
+    guardado = snapshot.periodolicenciaagente_dias_correspondientes
+    calculado = dias_licencia_ordinaria_correspondientes(agente, anio)
+    return {
+        "snapshot": snapshot,
+        "guardado": guardado,
+        "calculado": calculado,
+        "desactualizado": bool(agente.fecha_ingreso) and guardado != calculado,
+    }
+
+
 def vencimiento_saldo_corte(licencia):
     """Vencimiento por defecto del saldo pendiente de un corte de `licencia`: el
     día anterior al inicio del período siguiente de la misma categoría (Anual N ->

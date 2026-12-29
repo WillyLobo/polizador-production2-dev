@@ -562,6 +562,96 @@ class CupoLicenciaAnualTest(TestCase):
             self._licencia(self.tipo_anual, date(2027, 2, 15), 1)
 
 
+class RecalcularCupoTest(TestCase):
+    """Boton "Recalcular cupo" del control de licencias del agente."""
+
+    def setUp(self):
+        self.periodo, _ = PeriodoLicencia.objects.get_or_create(
+            periodolicencia_categoria="LOR_ANUAL", periodolicencia_anio=2025,
+            defaults={"periodolicencia_apertura": date(2025, 12, 15), "periodolicencia_fecha_limite_solicitud": date(2026, 3, 31)},
+        )
+        sexo, _ = GeneroAgente.objects.get_or_create(generoagente_nombre="Masculino")
+        # 6 años al 31/12/2025 (28 dias) + 8 años de aportes = 14 años (42 dias).
+        self.agente = Agente.objects.create(
+            agente_nombres="Juan", agente_apellidos="Perez", sexo=sexo, dni=30111222,
+            cuil="20-30111222-0", fecha_ingreso=date(2019, 9, 1),
+        )
+        self.agente.instrumentos_legales.create(concepto="aportes_anses", anios=8)
+        self.snapshot = PeriodoLicenciaAgente.objects.create(
+            periodolicenciaagente_agente=self.agente, periodolicenciaagente_periodo=self.periodo,
+            periodolicenciaagente_dias_correspondientes=28,
+        )
+        self.usuario = UserModel.objects.create_user("rrhh", password="x")
+        self.usuario.user_permissions.set(Permission.objects.filter(
+            content_type__app_label="personalizador",
+            codename__in=["view_licenciapermiso", "change_periodolicenciaagente"],
+        ))
+        self.client.force_login(self.usuario)
+        self.control = reverse("personalizador:control-licencias-agente", args=[self.agente.pk]) + "?anio=2025"
+        self.url = reverse("personalizador:recalcular-cupo-agente", args=[self.agente.pk, 2025])
+
+    def _dias(self):
+        self.snapshot.refresh_from_db()
+        return self.snapshot.periodolicenciaagente_dias_correspondientes
+
+    def test_muestra_valores_sin_modificar(self):
+        self.assertContains(self.client.get(self.control), self.url)
+        respuesta = self.client.get(self.url)
+        self.assertContains(respuesta, 'name="guardado" value="28"')
+        self.assertContains(respuesta, 'name="calculado" value="42"')
+        self.assertContains(respuesta, "14 años y 3 meses")
+        self.assertEqual(self._dias(), 28)
+
+    def test_confirmar_actualiza_y_deja_historial(self):
+        respuesta = self.client.post(self.url, {"guardado": "28", "calculado": "42"})
+        self.assertRedirects(respuesta, self.control)
+        self.assertEqual(self._dias(), 42)
+        historial = self.snapshot.periodolicenciaagente_history.latest()
+        self.assertEqual(historial.history_user, self.usuario)
+        self.assertEqual(historial.prev_record.periodolicenciaagente_dias_correspondientes, 28)
+        self.assertNotContains(self.client.get(self.control), "Recalcular cupo")
+
+    def test_solo_cambia_el_periodo_elegido(self):
+        periodo_2024, _ = PeriodoLicencia.objects.get_or_create(
+            periodolicencia_categoria="LOR_ANUAL", periodolicencia_anio=2024,
+            defaults={"periodolicencia_apertura": date(2024, 12, 15), "periodolicencia_fecha_limite_solicitud": date(2025, 3, 31)},
+        )
+        otro = PeriodoLicenciaAgente.objects.create(
+            periodolicenciaagente_agente=self.agente, periodolicenciaagente_periodo=periodo_2024,
+            periodolicenciaagente_dias_correspondientes=28,
+        )
+        self.client.post(self.url, {"guardado": "28", "calculado": "42"})
+        otro.refresh_from_db()
+        self.assertEqual(otro.periodolicenciaagente_dias_correspondientes, 28)
+
+    def test_valor_confirmado_viejo_no_se_aplica(self):
+        """Si el legajo cambio despues de abrir la pagina, hay que confirmar de nuevo."""
+        self.agente.instrumentos_legales.create(concepto="aportes_ley", anios=10)
+        respuesta = self.client.post(self.url, {"guardado": "28", "calculado": "42"})
+        self.assertRedirects(respuesta, self.url)
+        self.assertEqual(self._dias(), 28)
+
+    def test_sin_fecha_de_ingreso_no_pisa_el_cupo(self):
+        Agente.objects.filter(pk=self.agente.pk).update(fecha_ingreso=None)
+        self.assertNotContains(self.client.get(self.control), "Recalcular cupo")
+        respuesta = self.client.post(self.url, {"guardado": "28", "calculado": "0"}, follow=True)
+        self.assertContains(respuesta, "no tiene cargada la fecha de ingreso")
+        self.assertEqual(self._dias(), 28)
+
+    def test_sin_cupo_guardado(self):
+        self.snapshot.delete()
+        self.assertNotContains(self.client.get(self.control), "Recalcular cupo")
+        self.assertRedirects(self.client.post(self.url), self.control)
+        self.assertFalse(PeriodoLicenciaAgente.objects.filter(periodolicenciaagente_agente=self.agente).exists())
+
+    def test_requiere_permiso(self):
+        self.usuario.user_permissions.remove(Permission.objects.get(codename="change_periodolicenciaagente"))
+        self.assertNotContains(self.client.get(self.control), "Recalcular cupo")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.client.post(self.url, {"guardado": "28", "calculado": "42"}).status_code, 403)
+        self.assertEqual(self._dias(), 28)
+
+
 class LicenciaInviernoTest(TestCase):
     """Anual de Invierno usa su propia categoría de PeriodoLicencia (turnos fijos
     por decreto) y no participa del congelado de cupo por antigüedad."""

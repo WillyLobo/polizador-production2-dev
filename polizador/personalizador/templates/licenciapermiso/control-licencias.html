@@ -33,6 +33,14 @@
         </span>
       {% endif %}
     </div>
+    {% if cupo.desactualizado %}
+    <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-2 small">
+      <span>El cupo de Licencia Anual {{ anio }} está desactualizado: tiene guardados {{ cupo.guardado }} días y, según el legajo actual, le corresponden {{ cupo.calculado }}.</span>
+      {% if perms.personalizador.change_periodolicenciaagente %}
+      <a href="{% url 'personalizador:recalcular-cupo-agente' agente.pk anio %}" class="btn btn-sm btn-warning"><i class="bi bi-arrow-repeat me-1"></i>Recalcular cupo</a>
+      {% endif %}
+    </div>
+    {% endif %}
     <div class="table-responsive">
       <table class="table table-sm table-striped align-middle mb-0">
         <thead>

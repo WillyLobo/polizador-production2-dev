@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+{% block title %}<title>Recalcular cupo {{ anio }} - {{ agente }}</title>{% endblock title %}
+
+<div class="card mb-3">
+  <div class="card-header py-2 bg-body-tertiary fw-semibold small">Recalcular cupo de Licencia Anual {{ anio }} - {{ agente }}</div>
+  <div class="card-body p-2">
+    <p class="small mb-2">
+      Fecha de ingreso: {{ agente.fecha_ingreso|date:"d/m/Y" }}.
+      Antigüedad al 31/12/{{ anio }}, con aportes: {{ antiguedad_anios }} años y {{ antiguedad_meses }} meses.
+    </p>
+    <table class="table table-sm align-middle w-auto">
+      <thead>
+        <tr><th></th><th class="text-end">Guardado</th><th class="text-end">Nuevo</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Días correspondientes</td><td class="text-end">{{ cupo.guardado }}</td><td class="text-end fw-bold">{{ cupo.calculado }}</td></tr>
+        <tr><td>Días usados</td><td class="text-end">{{ usados }}</td><td class="text-end">{{ usados }}</td></tr>
+        <tr><td>Días disponibles</td><td class="text-end">{{ disponibles_guardado }}</td><td class="text-end fw-bold {% if disponibles_calculado < 0 %}text-danger{% endif %}">{{ disponibles_calculado }}</td></tr>
+      </tbody>
+    </table>
+    {% if periodo_anterior %}
+    <div class="alert alert-warning py-2 small">Es un período anterior. Confirme solo si la corrección del legajo también vale para {{ anio }}.</div>
+    {% endif %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="guardado" value="{{ cupo.guardado }}">
+      <input type="hidden" name="calculado" value="{{ cupo.calculado }}">
+      <button type="submit" class="btn btn-sm btn-primary">Confirmar</button>
+      <a href="{{ volver }}" class="btn btn-sm btn-outline-secondary">Cancelar</a>
+    </form>
+  </div>
+</div>
+{% endblock %}
