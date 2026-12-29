@@ -1,4 +1,5 @@
 from django import forms
+from django.core.exceptions import ValidationError
 from secretariador.models import InstrumentosLegalesMemorandum, InstrumentosLegalesDecretos, InstrumentosLegalesResoluciones
 from carga.views.ajaxviews import (
 	localidadmultiplewidget,
@@ -107,7 +108,23 @@ class InstrumentosLegalesDecretosForm(BaseFormMixin, forms.ModelForm):
         self.fields['instrumentolegaldecretos_tipo'].initial = "P"
         self.fields['instrumentolegaldecretos_ano'].initial = datetime.now().year
 
-class InstrumentosLegalesResolucionesPresidenciaForm(BaseFormMixin, forms.ModelForm):
+class ResolucionUnicaMixin:
+    """Valida unique_resolucion_1 aunque el acta este vacia o no figure en el form.
+
+    Las Resoluciones de Presidencia se guardan con acta="", y Django excluye ese campo de la
+    validacion del modelo (blank=False), con lo que saltea la constraint entera y el duplicado
+    termina en un IntegrityError (500). El acta se reincorpora solo para las constraints."""
+
+    def validate_constraints(self):
+        exclude = self._get_validation_exclusions()
+        if "instrumentolegalresoluciones_acta" not in self.errors:
+            exclude.discard("instrumentolegalresoluciones_acta")
+        try:
+            self.instance.validate_constraints(exclude=exclude)
+        except ValidationError as e:
+            self._update_errors(e)
+
+class InstrumentosLegalesResolucionesPresidenciaForm(ResolucionUnicaMixin, BaseFormMixin, forms.ModelForm):
     class Meta:
         model = InstrumentosLegalesResoluciones
         fields = (
@@ -214,7 +231,7 @@ class InstrumentosLegalesResolucionesDirectorioForm(BaseFormMixin, forms.ModelFo
         super(type(self), self).__init__(*args, **kwargs)
         self.fields['instrumentolegalresoluciones_tipo'].initial = "D"
         self.fields['instrumentolegalresoluciones_ano'].initial = datetime.now().year
-class InstrumentosLegalesResolucionesPopupForm(BaseFormMixin, forms.ModelForm):
+class InstrumentosLegalesResolucionesPopupForm(ResolucionUnicaMixin, BaseFormMixin, forms.ModelForm):
     """Alta rapida de una Resolucion (Presidencia o Directorio) desde el boton "+" de un
     select2 (ej. instrumentos del Agente). El PDF es opcional: si no se sube, lo completa
     sync_resoluciones_sgt."""

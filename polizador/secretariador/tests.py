@@ -955,3 +955,67 @@ class SincronizarComisionadosTest(InvalidarTextoActuacionSignalsTestMixin, TestC
         fila = generate_agente_list_articulo([self.com], 2)[0]
         self.assertIn("a razón de $20,00 diarios", fila["subparrafo"])
         self.assertEqual(fila["monto"], "45,00")
+
+
+class ResolucionDuplicadaTest(TestCase):
+    """Un duplicado de unique_resolucion_1 tiene que ser un error del form, no un IntegrityError
+    (Sentry PYTHON-DJANGO-4X)."""
+
+    def setUp(self):
+        from secretariador.models import InstrumentosLegalesResoluciones
+        self.Resolucion = InstrumentosLegalesResoluciones
+        self.existente = self._crear("P", 2207)
+        self.client.force_login(get_user_model().objects.create_superuser("admin", "admin@example.com", "x"))
+
+    def _crear(self, tipo, numero, acta=""):
+        return self.Resolucion.objects.create(
+            instrumentolegalresoluciones_tipo=tipo, instrumentolegalresoluciones_numero=numero,
+            instrumentolegalresoluciones_acta=acta, instrumentolegalresoluciones_ano="2024",
+            instrumentolegalresoluciones_descripcion="Prueba",
+        )
+
+    def _datos(self, tipo="P", numero=2207, **extra):
+        return {
+            "instrumentolegalresoluciones_tipo": tipo, "instrumentolegalresoluciones_numero": numero,
+            "instrumentolegalresoluciones_ano": "2024",
+            "instrumentolegalresoluciones_fecha_aprobacion": "2024-12-01",
+            "instrumentolegalresoluciones_descripcion": "Prueba",
+            "instrumentolegalresoluciones_estado_escaneo": "N",
+            **extra,
+        }
+
+    def test_popup_presidencia_duplicada(self):
+        url = reverse("secretariador:crear-resolucion")
+        respuesta = self.client.post(url, self._datos(_popup="1"))
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertContains(respuesta, "Ya existe", status_code=400)
+        self.assertEqual(self.Resolucion.objects.count(), 1)
+
+        respuesta = self.client.post(url, self._datos(numero=2208, _popup="1"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(self.Resolucion.objects.count(), 2)
+
+    def test_popup_directorio(self):
+        self._crear("D", 2207, acta="05")
+        url = reverse("secretariador:crear-resolucion")
+        respuesta = self.client.post(url, self._datos("D", _popup="1", instrumentolegalresoluciones_acta="5"))
+        self.assertContains(respuesta, "Ya existe", status_code=400)
+        respuesta = self.client.post(url, self._datos("D", _popup="1", instrumentolegalresoluciones_acta="6"))
+        self.assertEqual(respuesta.status_code, 200)
+        # Sin acta: solo el error de acta obligatoria.
+        respuesta = self.client.post(url, self._datos("D", _popup="1"))
+        self.assertContains(respuesta, "El acta es obligatoria", status_code=400)
+
+    def test_crear_presidencia_duplicada(self):
+        respuesta = self.client.post(reverse("secretariador:crear-resolucion-presidencia"), self._datos())
+        self.assertContains(respuesta, "Ya existe")
+        self.assertEqual(self.Resolucion.objects.count(), 1)
+
+    def test_editar_presidencia(self):
+        otra = self._crear("P", 2208)
+        url = reverse("secretariador:update-resolucion-presidencia", args=[otra.pk])
+        # Guardar sin cambiar la numeracion no choca consigo misma.
+        self.assertEqual(self.client.post(url, self._datos(numero=2208)).status_code, 302)
+        self.assertContains(self.client.post(url, self._datos()), "Ya existe")
+        otra.refresh_from_db()
+        self.assertEqual(otra.instrumentolegalresoluciones_numero, 2208)
