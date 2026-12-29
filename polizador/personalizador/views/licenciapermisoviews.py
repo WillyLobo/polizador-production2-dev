@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import date
 
 from django.contrib import messages
@@ -14,7 +15,7 @@ from django.views import generic
 from personalizador.models import LicenciaPermiso, Agente, CorteLicencia, PeriodoLicenciaAgente, PlantillaResolucionLicencia
 from personalizador.forms.licenciapermisoforms import LicenciaPermisoForm, DevolucionHorasPermisoFormset
 from personalizador.licencias import (
-	antiguedad_meses, cupo_congelado, dias_usados, resumen_agente, saldos_pendientes_agente, get_periodo,
+	antiguedad_meses, cupo_congelado, cupos_desactualizados, dias_usados, resumen_agente, saldos_pendientes_agente, get_periodo,
 	periodo_anual_vigente, tipo_anual_invierno,
 	LICENCIA_ANUAL_ORDINARIA_NOMBRE, LICENCIA_ANUAL_INVIERNO_NOMBRE,
 )
@@ -128,11 +129,38 @@ def ControlLicenciasAgente(request, pk):
 
 @login_required
 @permission_required("personalizador.change_periodolicenciaagente", raise_exception=True)
+def PaginaListaCuposDesactualizados(request):
+	"""Agentes cuyo cupo congelado no coincide con su legajo, para actualizarlos."""
+	filas = cupos_desactualizados()
+	por_anio = sorted(Counter(fila["anio"] for fila in filas).items(), reverse=True)
+	try:
+		anio = int(request.GET["anio"])
+	except (KeyError, ValueError):
+		anio = None
+	return render(request, "licenciapermiso/lista-cupos-desactualizados.html", {
+		"filas": [fila for fila in filas if anio is None or fila["anio"] == anio],
+		"por_anio": por_anio,
+		"total": len(filas),
+		"anio": anio,
+		"origen": "listado-anio" if anio else "listado",
+	})
+
+
+@login_required
+@permission_required("personalizador.change_periodolicenciaagente", raise_exception=True)
 def recalcular_cupo_agente(request, pk, anio):
 	"""Reemplaza el cupo congelado de un período Anual por el que corresponde al legajo
 	actual. El GET muestra ambos valores; el POST aplica solo el valor que se confirmó."""
 	agente = get_object_or_404(Agente, pk=pk)
-	volver = f"{reverse('personalizador:control-licencias-agente', args=[agente.pk])}?anio={anio}"
+	# Desde el listado de cupos desactualizados se vuelve al listado (con su filtro de
+	# año), para seguir con el próximo agente. El form postea a la misma URL, con `origen`.
+	origen = request.GET.get("origen")
+	if origen in ("listado", "listado-anio"):
+		volver = reverse("personalizador:lista-cupos-desactualizados")
+		if origen == "listado-anio":
+			volver += f"?anio={anio}"
+	else:
+		volver = f"{reverse('personalizador:control-licencias-agente', args=[agente.pk])}?anio={anio}"
 
 	if request.method == "POST":
 		with transaction.atomic():
@@ -144,11 +172,11 @@ def recalcular_cupo_agente(request, pk, anio):
 				confirmado = (request.POST.get("guardado"), request.POST.get("calculado"))
 				if confirmado != (str(cupo["guardado"]), str(cupo["calculado"])):
 					messages.warning(request, "Los datos cambiaron desde que se abrió la página. Revise los valores y confirme de nuevo.")
-					return redirect("personalizador:recalcular-cupo-agente", pk=agente.pk, anio=anio)
+					return redirect(request.get_full_path())
 				snapshot = cupo["snapshot"]
 				snapshot.periodolicenciaagente_dias_correspondientes = cupo["calculado"]
 				snapshot.save()
-				messages.success(request, f"Cupo {anio} actualizado: de {cupo['guardado']} a {cupo['calculado']} días.")
+				messages.success(request, f"Cupo {anio} de {agente.agente_apellidoynombre_coma} actualizado: de {cupo['guardado']} a {cupo['calculado']} días.")
 				return redirect(volver)
 	else:
 		cupo = cupo_congelado(agente, anio)

@@ -651,6 +651,74 @@ class RecalcularCupoTest(TestCase):
         self.assertEqual(self.client.post(self.url, {"guardado": "28", "calculado": "42"}).status_code, 403)
         self.assertEqual(self._dias(), 28)
 
+    def _otro_agente(self, dni, **kwargs):
+        agente = Agente.objects.create(
+            agente_nombres="Ana", agente_apellidos=f"Agente{dni}", sexo=self.agente.sexo, dni=dni,
+            cuil="20-30111222-0", **kwargs)
+        PeriodoLicenciaAgente.objects.create(
+            periodolicenciaagente_agente=agente, periodolicenciaagente_periodo=self.periodo,
+            periodolicenciaagente_dias_correspondientes=28,
+        )
+        return agente
+
+    def test_listado_muestra_solo_desactualizados(self):
+        self._otro_agente(30111223, fecha_ingreso=date(2019, 9, 1))  # 28 dias: al dia.
+        self._otro_agente(30111224)  # Sin fecha de ingreso.
+        respuesta = self.client.get(reverse("personalizador:lista-cupos-desactualizados"))
+        self.assertEqual(
+            [(f["agente"], f["anio"], f["guardado"], f["calculado"]) for f in respuesta.context["filas"]],
+            [(self.agente, 2025, 28, 42)],
+        )
+        self.assertContains(respuesta, f"{self.url}?origen=listado")
+
+    def test_listado_filtra_por_anio(self):
+        url = reverse("personalizador:lista-cupos-desactualizados")
+        self.assertEqual(len(self.client.get(url, {"anio": "2025"}).context["filas"]), 1)
+        self.assertContains(self.client.get(url, {"anio": "2024"}), "No hay cupos desactualizados en el período 2024")
+        self.assertEqual(len(self.client.get(url, {"anio": "x"}).context["filas"]), 1)
+
+    def test_listado_no_suma_consultas_por_agente(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from personalizador.licencias import cupos_desactualizados
+        with CaptureQueriesContext(connection) as uno:
+            self.assertEqual(len(cupos_desactualizados()), 1)
+        for dni in (30111225, 30111226, 30111227):
+            self._otro_agente(dni, fecha_ingreso=date(2000, 1, 1))
+        with CaptureQueriesContext(connection) as varios:
+            self.assertEqual(len(cupos_desactualizados()), 4)
+        self.assertEqual(len(uno), len(varios))
+
+    def test_confirmar_desde_el_listado_vuelve_al_listado(self):
+        listado = reverse("personalizador:lista-cupos-desactualizados")
+        datos = {"guardado": "28", "calculado": "42"}
+        # Si los valores cambiaron, se vuelve a confirmar sin perder el origen.
+        respuesta = self.client.post(f"{self.url}?origen=listado-anio", {**datos, "calculado": "49"})
+        self.assertRedirects(respuesta, f"{self.url}?origen=listado-anio")
+        respuesta = self.client.post(f"{self.url}?origen=listado-anio", datos)
+        self.assertRedirects(respuesta, f"{listado}?anio=2025")
+        self.assertEqual(self._dias(), 42)
+        self.assertEqual(self.client.get(listado).context["filas"], [])
+
+    def test_listado_requiere_permiso_y_esta_en_el_navbar(self):
+        url = reverse("personalizador:lista-cupos-desactualizados")
+        # El menu RRHH completo depende de add_agente.
+        self.usuario.user_permissions.add(Permission.objects.get(codename="add_agente"))
+        self.assertContains(self.client.get(self.control), f'href="{url}"')
+        self.usuario.user_permissions.remove(Permission.objects.get(codename="change_periodolicenciaagente"))
+        self.assertNotContains(self.client.get(self.control), f'href="{url}"')
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_anios_sin_separador_de_miles(self):
+        """USE_THOUSAND_SEPARATOR formatea los enteros: un "2.025" en el selector o en un
+        link no se puede leer como año y la vista caia en el año actual."""
+        listado = reverse("personalizador:lista-cupos-desactualizados")
+        control = self.client.get(self.control)
+        self.assertContains(control, '<option value="2025" selected>2025</option>', html=True)
+        self.assertContains(self.client.get(listado), 'href="?anio=2025"')
+        for respuesta in (control, self.client.get(listado), self.client.get(self.url)):
+            self.assertNotContains(respuesta, "2.025")
+
     def test_cero_no_se_muestra_como_sin_tope(self):
         """0 dias se muestra como "0"; el "—" queda solo para los tipos sin tope."""
         import re

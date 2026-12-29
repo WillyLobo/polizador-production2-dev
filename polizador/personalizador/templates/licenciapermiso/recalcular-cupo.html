@@ -1,13 +1,14 @@
 {% extends "base.html" %}
+{% load l10n %}
 {% block content %}
-{% block title %}<title>Recalcular cupo {{ anio }} - {{ agente }}</title>{% endblock title %}
+{% block title %}<title>Recalcular cupo {{ anio|unlocalize }} - {{ agente }}</title>{% endblock title %}
 
 <div class="card mb-3">
-  <div class="card-header py-2 bg-body-tertiary fw-semibold small">Recalcular cupo de Licencia Anual {{ anio }} - {{ agente }}</div>
+  <div class="card-header py-2 bg-body-tertiary fw-semibold small">Recalcular cupo de Licencia Anual {{ anio|unlocalize }} - {{ agente }}</div>
   <div class="card-body p-2">
     <p class="small mb-2">
       Fecha de ingreso: {{ agente.fecha_ingreso|date:"d/m/Y" }}.
-      Antigüedad al 31/12/{{ anio }}, con aportes: {{ antiguedad_anios }} años y {{ antiguedad_meses }} meses.
+      Antigüedad al 31/12/{{ anio|unlocalize }}, con aportes: {{ antiguedad_anios }} años y {{ antiguedad_meses }} meses.
     </p>
     <table class="table table-sm align-middle w-auto">
       <thead>
@@ -20,7 +21,7 @@
       </tbody>
     </table>
     {% if periodo_anterior %}
-    <div class="alert alert-warning py-2 small">Es un período anterior. Confirme solo si la corrección del legajo también vale para {{ anio }}.</div>
+    <div class="alert alert-warning py-2 small">Es un período anterior. Confirme solo si la corrección del legajo también vale para {{ anio|unlocalize }}.</div>
     {% endif %}
     <form method="post">
       {% csrf_token %}

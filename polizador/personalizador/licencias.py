@@ -158,6 +158,36 @@ def cupo_congelado(agente, anio):
     }
 
 
+def cupos_desactualizados():
+    """Cupos congelados (de todos los períodos Anual) que no coinciden con el legajo
+    actual del agente, del período más reciente al más viejo. Mismo criterio que
+    `cupo_congelado`: los agentes sin fecha de ingreso quedan afuera."""
+    snapshots = PeriodoLicenciaAgente.objects.filter(
+        periodolicenciaagente_periodo__periodolicencia_categoria="LOR_ANUAL",
+        periodolicenciaagente_agente__fecha_ingreso__isnull=False,
+    ).select_related(
+        "periodolicenciaagente_agente", "periodolicenciaagente_periodo",
+    ).prefetch_related(
+        "periodolicenciaagente_agente__instrumentos_legales",
+    ).order_by(
+        "-periodolicenciaagente_periodo__periodolicencia_anio",
+        "periodolicenciaagente_agente__agente_apellidos", "periodolicenciaagente_agente__agente_nombres",
+    )
+    filas = []
+    for snapshot in snapshots:
+        agente = snapshot.periodolicenciaagente_agente
+        anio = snapshot.periodolicenciaagente_periodo.periodolicencia_anio
+        guardado = snapshot.periodolicenciaagente_dias_correspondientes
+        calculado = dias_licencia_ordinaria_correspondientes(agente, anio)
+        if guardado != calculado:
+            anios, meses = divmod(antiguedad_meses(agente, date(anio, 12, 31)), 12)
+            filas.append({
+                "agente": agente, "anio": anio, "guardado": guardado, "calculado": calculado,
+                "antiguedad_anios": anios, "antiguedad_meses": meses,
+            })
+    return filas
+
+
 def vencimiento_saldo_corte(licencia):
     """Vencimiento por defecto del saldo pendiente de un corte de `licencia`: el
     día anterior al inicio del período siguiente de la misma categoría (Anual N ->
