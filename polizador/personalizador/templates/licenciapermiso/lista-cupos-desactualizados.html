@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% load l10n %}
+{% block content %}
+{% block title %}<title>Cupos de licencia desactualizados</title>{% endblock title %}
+
+<div class="card mb-3">
+  <div class="card-header py-2 bg-body-tertiary fw-semibold small">Cupos de Licencia Anual desactualizados</div>
+  <div class="card-body p-2">
+    <p class="small mb-2">
+      Agentes cuyo cupo guardado no coincide con el que corresponde según su legajo actual (fecha de ingreso y aportes).
+      Los agentes sin fecha de ingreso no figuran: primero hay que completar su legajo.
+    </p>
+    {% if total %}
+    <div class="d-flex flex-wrap gap-2 mb-2">
+      <a href="{% url 'personalizador:lista-cupos-desactualizados' %}" class="btn btn-sm {% if anio %}btn-outline-secondary{% else %}btn-secondary{% endif %}">Todos ({{ total }})</a>
+      {% for periodo, cantidad in por_anio %}
+      <a href="?anio={{ periodo|unlocalize }}" class="btn btn-sm {% if periodo == anio %}btn-secondary{% else %}btn-outline-secondary{% endif %}">{{ periodo|unlocalize }} ({{ cantidad }})</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if filas %}
+    <div class="table-responsive">
+      <table class="table table-sm table-striped align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Período</th>
+            <th>Agente</th>
+            <th>DNI</th>
+            <th>Legajo</th>
+            <th>Fecha de Ingreso</th>
+            <th>Antigüedad al 31/12</th>
+            <th class="text-end">Cupo guardado</th>
+            <th class="text-end">Cupo correcto</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for fila in filas %}
+          <tr>
+            <td>{{ fila.anio|unlocalize }}</td>
+            <td>
+              <a href="{% url 'personalizador:ficha-agente' fila.agente.pk %}">{{ fila.agente.agente_apellidoynombre_coma }}</a>
+              {% if not fila.agente.activo %}<span class="badge text-bg-secondary ms-1">Inactivo</span>{% endif %}
+            </td>
+            <td>{{ fila.agente.dni }}</td>
+            <td>{{ fila.agente.n_legajo|default_if_none:"—" }}</td>
+            <td>{{ fila.agente.fecha_ingreso|date:"d/m/Y" }}</td>
+            <td>{{ fila.antiguedad_anios }} años y {{ fila.antiguedad_meses }} meses</td>
+            <td class="text-end">{{ fila.guardado }}</td>
+            <td class="text-end fw-bold">{{ fila.calculado }}</td>
+            <td class="text-end"><a href="{% url 'personalizador:recalcular-cupo-agente' fila.agente.pk fila.anio %}?origen={{ origen }}" class="btn btn-sm btn-warning"><i class="bi bi-arrow-repeat me-1"></i>Recalcular cupo</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="alert alert-success py-2 mb-0 small">No hay cupos desactualizados{% if anio %} en el período {{ anio|unlocalize }}{% endif %}.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

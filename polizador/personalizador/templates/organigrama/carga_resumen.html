@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block content %}
+{% block title %}<title>Carga: {{ carga.instrumento }} | Polizador</title>{% endblock title %}
+
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+  <div>
+    <h4 class="mb-1">Carga por instrumento: {{ carga.instrumento }}</h4>
+    <p class="text-muted small mb-0">
+      Vigente desde el <strong>{{ carga.carga_vigencia|date:"d/m/Y" }}</strong>
+      · cargada por {{ carga.carga_usuario|default:"—" }} el {{ carga.carga_inicio|date:"d/m/Y H:i" }}
+      {% if carga.carga_fin %}· terminada el {{ carga.carga_fin|date:"d/m/Y H:i" }}{% else %}· <span class="text-warning-emphasis">todavía abierta</span>{% endif %}
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-sm btn-outline-secondary" href="{% url "personalizador:organigrama-editar" %}?fecha={{ carga.carga_vigencia|date:"Y-m-d" }}"><i class="bi bi-clock-history me-1"></i>Ver el organigrama a la vigencia</a>
+    <a class="btn btn-sm btn-outline-primary" href="{% url "personalizador:organigrama-editar" %}"><i class="bi bi-diagram-3 me-1"></i>Volver al editor</a>
+  </div>
+</div>
+
+<div class="row g-3 small">
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-header fw-semibold">Unidades ({{ unidades|length }})</div>
+      <div class="card-body">
+        {% if unidades %}
+        <ul class="list-unstyled mb-0">
+          {% for nodo, eventos in unidades %}
+          <li class="py-1{% if not forloop.last %} border-bottom{% endif %}">
+            <span class="badge org-nivel-{{ nodo.nivel }}">{{ nodo.nombre_nivel }}</span>
+            <a class="fw-semibold" href="{% url "personalizador:organigrama-editar" %}#{{ nodo.clave }}">{{ nodo.unidad }}</a>
+            <ul class="mb-0">
+              {% for evento in eventos %}
+              <li>{{ evento.titulo }}{% for detalle in evento.detalles %}{% if not detalle|slice:":8" == "Cargado " %} <span class="text-muted">· {{ detalle }}</span>{% endif %}{% endfor %}</li>
+              {% endfor %}
+            </ul>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="text-muted mb-0">Ninguna.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card mb-3">
+      <div class="card-header fw-semibold">Autoridades designadas ({{ designaciones|length }})</div>
+      <div class="card-body">
+        {% if designaciones %}
+        <ul class="list-unstyled mb-0">
+          {% for d in designaciones %}
+          <li>{{ d.designacion_agente.agente_nombreyapellido }} <span class="badge text-bg-light border">{{ d.get_designacion_caracter_display }}</span>
+            <span class="text-muted">en {{ d.unidad }} desde el {{ d.designacion_desde|date:"d/m/Y" }}{% if d.instrumento %} · {{ d.instrumento }}{% endif %}</span></li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="text-muted mb-0">Ninguna.</p>{% endif %}
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header fw-semibold">Traslados de agentes</div>
+      <div class="card-body">
+        {% if traslados %}
+        <ul class="list-unstyled mb-0">
+          {% for desde, hacia, nombres in traslados %}
+          <li class="py-1{% if not forloop.last %} border-bottom{% endif %}">
+            <span class="fw-semibold">{{ nombres|length }} de {{ desde }} a {{ hacia }}</span>
+            <div class="text-muted">{{ nombres|join:"; " }}</div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="text-muted mb-0">Ninguno.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+<style>
+  .org-nivel-directorio { background: #C98A2D; }
+  .org-nivel-gerencia { background: #2F6FB0; }
+  .org-nivel-direccion { background: #2F8F72; }
+  .org-nivel-departamento { background: #9C9587; }
+</style>
+{% endblock %}

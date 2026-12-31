@@ -339,9 +339,7 @@ def contexto_certificado(certificado, detalle=None):
             "valor": detalle["uvi_valor_calculo"],
         }),
         "firmantes": _sin_vacios({
-            "presidente": _agente(
-                detalle["presidente"].directorio_autoridad_a_cargo_fk if detalle["presidente"] else None
-            ),
+            "presidente": _agente(detalle["presidente_agente"]),
             "gerente": _agente(detalle["hoja1_firmantes"][0]["agente"]),
             "directora": _agente(detalle["hoja2_firmantes"][0]["agente"]),
             "jefe": _agente(detalle["hoja3_firmantes"][0]["agente"]),

@@ -1,0 +1,8 @@
+{% if vigente %}
+<p class="mb-2">
+  Hoy está a cargo <strong>{{ vigente.designacion_agente.agente_nombreyapellido }}</strong>
+  ({{ vigente.get_designacion_caracter_display|lower }}, desde {{ vigente.designacion_desde|date:"d/m/Y" }}).
+  Su designación se cierra el día anterior a la nueva.
+</p>
+{% endif %}
+{% include "organigrama/_form_campos.html" %}

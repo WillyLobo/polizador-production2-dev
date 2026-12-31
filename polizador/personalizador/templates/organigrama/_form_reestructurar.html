@@ -1,0 +1,26 @@
+<p class="mb-2">Los agentes activos de <strong>{{ unidad }}</strong> pasan a la unidad elegida{% if not dependientes_activos %} y {{ unidad }} se da de baja{% endif %}. Los jubilados, retirados, etc. conservan la oficina que tenían.</p>
+
+<div class="mb-2">
+  <span class="fw-semibold">Agentes que se trasladan ({{ agentes_habituales|length }})</span>
+  {% if agentes_habituales %}
+  <ul class="mb-1">{% for agente in agentes_habituales %}<li>{{ agente.agente_apellidos }}, {{ agente.agente_nombres }}</li>{% endfor %}</ul>
+  {% else %}<span class="text-muted">· ninguno</span>{% endif %}
+</div>
+{% if agentes_designados %}
+<div class="mb-2">
+  <span class="fw-semibold">Designaciones temporales que pasan al destino ({{ agentes_designados|length }})</span>
+  <ul class="mb-1">{% for agente in agentes_designados %}<li>{{ agente.agente_apellidos }}, {{ agente.agente_nombres }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if dependientes_activos %}
+<div class="alert alert-warning py-2">
+  Tiene dependientes activos ({% for u in dependientes_activos %}{{ u }}{% if not forloop.last %}, {% endif %}{% endfor %}):
+  sus agentes se trasladan igual, pero la unidad <strong>queda activa</strong> y conserva su autoridad.
+  Para darla de baja, cambiá primero la dependencia de esas unidades.
+</div>
+{% elif vigente %}
+<p class="mb-2">Se cierra la designación de <strong>{{ vigente.designacion_agente.agente_nombreyapellido }}</strong> a cargo de la unidad.</p>
+{% endif %}
+
+{% include "organigrama/_form_campos.html" %}

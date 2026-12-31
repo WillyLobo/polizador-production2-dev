@@ -8,3 +8,4 @@ class PersonalizadorConfig(AppConfig):
 
     def ready(self):
         import personalizador.history
+        import personalizador.organigrama  # registra la señal de las cargas por instrumento

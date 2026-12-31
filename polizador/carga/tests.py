@@ -2916,3 +2916,70 @@ class ManualesAyudaTests(TestCase):
                 for src in re.findall(r'<img[^>]+src="([^"]+)"', response.content.decode()):
                     ruta = src.removeprefix(settings.STATIC_URL)
                     self.assertIsNotNone(finders.find(ruta), f"Falta la imagen {ruta}")
+
+
+class FirmantesCertificadoPorFechaTests(TestCase):
+    """Los certificados (y sus resoluciones) los firma quien estaba a cargo de cada unidad
+    a la fecha del certificado, no quien lo esta hoy."""
+
+    def setUp(self):
+        from carga.certificado_contexto import _certificado_detalle_context
+        from personalizador.models import (
+            Agente, Departamento, DesignacionAutoridad, Direccion, Directorio, GeneroAgente, Gerencia,
+        )
+        from personalizador.organigrama import designar_autoridad
+
+        self.detalle = _certificado_detalle_context
+        genero = GeneroAgente.objects.create(generoagente_nombre="Test")
+
+        def agente(dni, apellido):
+            return Agente.objects.create(
+                agente_nombres="Ana", agente_apellidos=apellido, sexo=genero, dni=dni, cuil=f"27{dni}4",
+            )
+
+        presidencia = Directorio.objects.create(directorio_nombre="Presidencia", directorio_cuof="D-1")
+        self.gerencia = Gerencia.objects.create(gerencia_directorio=presidencia, gerencia_nombre="Gerencia Operativa", gerencia_cuof="G-1")
+        direccion = Direccion.objects.create(direccion_gerencia=self.gerencia, direccion_nombre="Certificaciones", direccion_cuof="DI-1")
+        Departamento.objects.create(departamento_direccion=direccion, departamento_nombre="Certificados De Obras", departamento_cuof="DE-1")
+
+        # Autoridad que ya estaba cargada (importada, "desde" aproximado) y un reemplazo posterior.
+        self.gerente_anterior = agente(30000001, "Anterior")
+        DesignacionAutoridad.objects.create(
+            designacion_gerencia=self.gerencia, designacion_agente=self.gerente_anterior,
+            designacion_desde=date(2026, 6, 22), designacion_importada=True,
+        )
+        self.gerente_nuevo = agente(30000002, "Nuevo")
+        designar_autoridad(self.gerencia, self.gerente_nuevo, caracter="TIT", desde=date(2026, 9, 1))
+        self.presidente = agente(30000003, "Presidente")
+        designar_autoridad(presidencia, self.presidente, caracter="TIT", desde=date(2026, 1, 1))
+
+        empresa = Empresa.objects.create(empresa_nombre="Empresa Test")
+        programa = Programa.objects.create(programa_nombre="Programa Test")
+        self.obra = Obra.objects.create(obra_nombre="Obra Test", obra_empresa=empresa, obra_programa=programa, obra_expediente="EXP-F")
+        self.rubro = CertificadoRubro.objects.create(certificadorubro_nombre="Vivienda", certificadorubro_nombre_corto="V")
+        CertificadoFinanciamiento.objects.create(certificadofinanciamiento_nombre="Nación", certificadofinanciamiento_nombre_corto="N")
+
+    def _certificado(self, fecha):
+        return Certificado.objects.create(
+            certificado_obra=self.obra, certificado_tipo="PARCIAL", certificado_financiamiento="N",
+            certificado_rubro_db=self.rubro, certificado_expediente=f"EXP-{fecha:%m%d}", certificado_fecha=fecha,
+        )
+
+    def test_certificado_posterior_al_cambio_lo_firma_el_nuevo(self):
+        detalle = self.detalle(self._certificado(date(2026, 10, 15)))
+        assert detalle["hoja1_firmantes"][0]["agente"] == self.gerente_nuevo
+        assert detalle["presidente_agente"] == self.presidente
+
+    def test_certificado_anterior_al_cambio_lo_firma_el_anterior(self):
+        detalle = self.detalle(self._certificado(date(2026, 7, 15)))
+        assert detalle["hoja1_firmantes"][0]["agente"] == self.gerente_anterior
+
+    def test_certificado_viejo_usa_la_designacion_importada(self):
+        # Anterior al "desde" aproximado de la importada: se asume que ya estaba a cargo.
+        detalle = self.detalle(self._certificado(date(2025, 3, 31)))
+        assert detalle["hoja1_firmantes"][0]["agente"] == self.gerente_anterior
+
+    def test_la_resolucion_usa_los_mismos_firmantes(self):
+        contexto = resolucion_texto.contexto_certificado(self._certificado(date(2026, 7, 15)))
+        assert "Anterior" in contexto["firmantes"]["gerente"]["nombre_completo"]
+        assert "Presidente" in contexto["firmantes"]["presidente"]["nombre_completo"]

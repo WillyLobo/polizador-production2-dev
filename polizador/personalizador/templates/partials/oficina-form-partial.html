@@ -21,6 +21,15 @@
         {{form.cargo_departamento.as_field_group}}
     </div>
     <div class="form-text">Elegí el nivel más específico donde se ubica la oficina (Departamento, Dirección o Gerencia): los niveles superiores se completan solos a partir de ese dato.</div>
+    <div class="row">
+        <div class="col-md-3">
+            {{form.activo.as_field_group}}
+        </div>
+        <div class="col-md-3">
+            {{form.fecha_baja.as_field_group}}
+        </div>
+        <div class="col-md-6 form-text">Para cerrar la unidad, desmarcá Activa en vez de eliminarla: así viáticos, licencias y el historial siguen apuntando a ella. Si queda vacía, la fecha de baja es hoy.</div>
+    </div>
     </div>
 </div>
 

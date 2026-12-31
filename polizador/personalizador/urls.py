@@ -23,11 +23,29 @@ from personalizador.views.plantillaresolucionlicenciaviews import *
 from personalizador.views.periodolicenciaviews import *
 from personalizador.views.organigramaviews import *
 from personalizador.views.reportesviews import *
+from personalizador.views.ayudaviews import *
 
 app_name = "personalizador"
 
 urlpatterns = [
 	path("organigrama/", OrganigramaView, name="organigrama"),
+	path("organigrama/editar/", OrganigramaEditorView, name="organigrama-editar"),
+	path("organigrama/arbol/", OrganigramaArbolView, name="organigrama-arbol"),
+	path("organigrama/vacantes/", OrganigramaVacantesView, name="organigrama-vacantes"),
+	path("organigrama/carga/", OrganigramaCargaView, name="organigrama-carga"),
+	path("organigrama/carga/terminar/", OrganigramaCargaTerminarView, name="organigrama-carga-terminar"),
+	path("organigrama/carga/<int:pk>/", OrganigramaCargaResumenView, name="organigrama-carga-resumen"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/", OrganigramaUnidadView, name="organigrama-unidad"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/historial/", OrganigramaHistorialView, name="organigrama-historial"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/editar/", OrganigramaEditarDatosView, name="organigrama-editar-datos"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/agregar/", OrganigramaAgregarView, name="organigrama-agregar"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/mover/", OrganigramaMoverView, name="organigrama-mover"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/baja/", OrganigramaBajaView, name="organigrama-baja"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/reactivar/", OrganigramaReactivarView, name="organigrama-reactivar"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/designar/", OrganigramaDesignarView, name="organigrama-designar"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/mover-agentes/", OrganigramaMoverAgentesView, name="organigrama-mover-agentes"),
+	path("organigrama/unidad/<str:nivel>/<int:pk>/reestructurar/", OrganigramaReestructurarView, name="organigrama-reestructurar"),
+	path("organigrama/designacion/<int:pk>/instrumento/", OrganigramaInstrumentoDesignacionView, name="organigrama-instrumento-designacion"),
 	path("reportes/licencias-por-oficina/", ReporteLicenciasPorOficina.as_view(), name="reporte-licencias-por-oficina"),
 ]
 
@@ -120,6 +138,8 @@ licenciapermiso_patterns = [
 	path("licencias/<pk>/resolucion/texto", editar_texto_resolucion_licencia, name="resolucion-licenciapermiso-texto"),
 	path("licencias/<pk>/resolucion/docx", resolucion_licencia_docx, name="resolucion-licenciapermiso-docx"),
 	path("licencias/control/agente/<pk>", ControlLicenciasAgente, name="control-licencias-agente"),
+	path("licencias/cupos-desactualizados/", PaginaListaCuposDesactualizados, name="lista-cupos-desactualizados"),
+	path("licencias/control/agente/<int:pk>/recalcular-cupo/<int:anio>/", recalcular_cupo_agente, name="recalcular-cupo-agente"),
 ]
 cortelicencia_patterns = [
 	path("licencias/<licenciapermiso_pk>/corte/crear/", CrearCorteLicencia.as_view(), name="crear-cortelicencia"),
@@ -164,6 +184,8 @@ ajax = [
 	path("listas/tipolicenciapermisos", PaginaListaTipoLicenciaPermisos, name="lista-tipolicenciapermisos"),
 	path("listas/plantillaresolucionlicencias", PaginaListaPlantillaResolucionLicencias, name="lista-plantillaresolucionlicencias"),
 	path("listas/periodolicencias", PaginaListaPeriodoLicencias, name="lista-periodolicencias"),
+	path("ayuda/plantillas-resolucion-licencia/", ManualPlantillasResolucionLicenciaView.as_view(), name="ayuda-plantillas-resolucion-licencia"),
+	path("ayuda/organigrama/", ManualOrganigramaView.as_view(), name="ayuda-organigrama"),
 ]
 
 urlpatterns += ajax

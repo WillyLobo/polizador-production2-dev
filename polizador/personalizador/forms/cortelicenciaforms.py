@@ -20,6 +20,15 @@ class CorteLicenciaForm(forms.ModelForm):
 			"cortelicencia_nota_ano",
 			"cortelicencia_adjunto",
 		)
+		# "Fecha de Reintegro" confundía: se interpretaba como el día en que el agente
+		# vuelve a trabajar, pero los días gozados se cuentan hasta esta fecha inclusive.
+		labels = {
+			"cortelicencia_fecha_reintegro": "Fecha hasta",
+		}
+		help_texts = {
+			"cortelicencia_fecha_reintegro": "Último día de licencia que el agente gozó (inclusive).",
+			"cortelicencia_dias_gozados": "Días efectivamente usados hasta la fecha hasta (inclusive).",
+		}
 		widgets = {
 			"cortelicencia_licencia": forms.HiddenInput(),
 			"cortelicencia_fecha_reintegro": DateHTMLWidget(attrs={"class": "form-control", "type": "date"}),

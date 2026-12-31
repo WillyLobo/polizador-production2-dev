@@ -119,11 +119,13 @@
             <li class="dropdown-item fw-bold text-muted"><small>LISTADOS</small></li>
             <li><a class="dropdown-item" href="{% url "personalizador:lista-agentes" %}"><i class="bi bi-list-ul me-1"></i>Agentes</a></li>
             <li><a class="dropdown-item" href="{% url "personalizador:lista-oficinas" %}"><i class="bi bi-list-ul me-1"></i>Oficinas</a></li>
+            {% if perms.personalizador.view_directorio %}<li><a class="dropdown-item" href="{% url "personalizador:organigrama-editar" %}"><i class="bi bi-diagram-3-fill me-1"></i>Editar organigrama</a></li>{% endif %}
             {% if perms.personalizador.view_licenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}"><i class="bi bi-calendar2-week me-1"></i>Licencias y Permisos</a></li>{% endif %}
             {% if licencias_pendientes_resolucion %}<li><a class="dropdown-item" href="{% url "personalizador:lista-licenciapermisos" %}?pendientes=1"><i class="bi bi-hourglass-split me-1"></i>Pendientes de resolución <span class="badge text-bg-warning">{{ licencias_pendientes_resolucion }}</span></a></li>{% endif %}
             {% if perms.personalizador.view_tipolicenciapermiso %}<li><a class="dropdown-item" href="{% url "personalizador:lista-tipolicenciapermisos" %}"><i class="bi bi-list-ul me-1"></i>Tipos de Licencias/Permisos</a></li>{% endif %}
             {% if perms.personalizador.view_plantillaresolucionlicencia %}<li><a class="dropdown-item" href="{% url "personalizador:lista-plantillaresolucionlicencias" %}"><i class="bi bi-file-earmark-text me-1"></i>Plantillas de Resolución de Licencia</a></li>{% endif %}
             {% if perms.personalizador.view_periodolicencia %}<li><a class="dropdown-item" href="{% url "personalizador:lista-periodolicencias" %}"><i class="bi bi-calendar-range me-1"></i>Períodos de Licencia</a></li>{% endif %}
+            {% if perms.personalizador.change_periodolicenciaagente %}<li><a class="dropdown-item" href="{% url "personalizador:lista-cupos-desactualizados" %}"><i class="bi bi-arrow-repeat me-1"></i>Cupos de licencia desactualizados</a></li>{% endif %}
             {% comment %}
             <li><a class="dropdown-item" href="{% url "personalizador:lista-directorios" %}"><i class="bi bi-list-ul me-1"></i>Directorios</a></li>
             <li><a class="dropdown-item" href="{% url "personalizador:lista-gerencias" %}"><i class="bi bi-list-ul me-1"></i>Gerencias</a></li>
@@ -369,6 +371,8 @@
             <li><a class="dropdown-item" href="{% url "carga:ayuda-certificados" %}"><i class="bi bi-file-earmark-text me-1"></i>Certificados de Obra</a></li>
             <li><a class="dropdown-item" href="{% url "carga:ayuda-reprogramacion" %}"><i class="bi bi-file-earmark-text me-1"></i>Reprogramación de Obra</a></li>
             <li><a class="dropdown-item" href="{% url "carga:ayuda-textos-resolucion" %}"><i class="bi bi-file-earmark-text me-1"></i>Textos de Resolución</a></li>
+            {% if perms.personalizador.view_plantillaresolucionlicencia %}<li><a class="dropdown-item" href="{% url "personalizador:ayuda-plantillas-resolucion-licencia" %}"><i class="bi bi-file-earmark-text me-1"></i>Plantillas de Resolución de Licencias</a></li>{% endif %}
+            {% if perms.personalizador.view_directorio %}<li><a class="dropdown-item" href="{% url "personalizador:ayuda-organigrama" %}"><i class="bi bi-file-earmark-text me-1"></i>Editar organigrama</a></li>{% endif %}
           </ul>
         </li>
         {% endif %}

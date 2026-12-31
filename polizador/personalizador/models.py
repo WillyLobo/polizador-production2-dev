@@ -27,6 +27,19 @@ def abreviatura_default_por_sexo(sexo):
     usa en el resto del código para "el"/"la")."""
     return "Sr." if sexo.generoagente_nombre == "Masculino" else "Sra."
 
+class HistorialDeCarga(models.Model):
+    """Base de los historiales del organigrama (unidades, oficinas, agentes y designaciones):
+    cada registro guarda la carga por instrumento en la que se hizo, si la hubo. Su fecha de
+    vigencia es desde cuando rige el cambio; history_date sigue siendo cuando se cargo."""
+    history_carga = models.ForeignKey(
+        "personalizador.CargaOrganigrama", verbose_name="Carga por instrumento",
+        on_delete=models.PROTECT, related_name="+", blank=True, null=True,
+    )
+
+    class Meta:
+        abstract = True
+
+
 class CustomUser(AbstractUser):
     first_name = models.CharField("Nombre", max_length=128)
     last_name = models.CharField("Apellido", max_length=128)
@@ -138,7 +151,7 @@ class Agente(models.Model):
     denominacion_cargo = models.ForeignKey("DenominacionCargo", related_name="agente_denominacion_cargo", on_delete=models.CASCADE, blank=True, null=True)
     cargo_interno = models.ForeignKey(
         "Oficina", verbose_name="Designación Temporal", related_name="agente_designacion_temporal",
-        on_delete=models.CASCADE, blank=True, null=True,
+        on_delete=models.PROTECT, blank=True, null=True,
         help_text="Oficina a la que el agente esta designado transitoriamente, distinta de su oficina habitual.",
     )
     instrumento_cargo_interno_tipo = models.CharField("Tipo de instrumento", max_length=3, choices=INSTRUMENTO_TIPO, blank=True, null=True, editable=False)
@@ -148,7 +161,7 @@ class Agente(models.Model):
     grupo = models.ForeignKey("GrupoCargo", on_delete=models.CASCADE, blank=True, null=True)
     activdad_central = models.CharField(max_length=1, default="1")
     actividad_especifica = models.ForeignKey("ActividadEspecifica", on_delete=models.CASCADE, blank=True, null=True)
-    oficina = models.ForeignKey("Oficina", on_delete=models.CASCADE, blank=True, null=True)
+    oficina = models.ForeignKey("Oficina", on_delete=models.PROTECT, blank=True, null=True)
     n_decreto_transferencia_definitiva = models.CharField(max_length=10, blank=True, null=True, editable=False, help_text="Dato heredado sin vincular: decreto de transferencia definitiva")
     domicilio_direccion = models.CharField("Dirección", max_length=500, blank=True, null=True)
     domicilio_barrio = models.CharField("Barrio", max_length=300, blank=True, null=True)
@@ -181,7 +194,7 @@ class Agente(models.Model):
     agente_escalafon = models.PositiveSmallIntegerField("Escalafón", choices=ESCALAFON_CHOICES, default=2, help_text="Escalafón (I-IV) usado para calcular el viático diario. Las autoridades del Directorio usan el escalafón configurado en Reglas de Cálculo de Viáticos, independientemente de este valor.")
     # Otros
     agente_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    agente_history = M2MHistoricalRecords(m2m_fields=[titulo_profesional])
+    agente_history = M2MHistoricalRecords(m2m_fields=[titulo_profesional], bases=[HistorialDeCarga])
 
     @property
     def edad(self):
@@ -250,6 +263,13 @@ class Agente(models.Model):
         super().clean()
         if self.activo and self.bajas:
             raise ValidationError({"activo": f"Un agente activo no puede estar marcado como {', '.join(self.bajas).lower()}."})
+        # No se puede asignar una oficina dada de baja (si el agente ya estaba en ella, p. ej.
+        # un jubilado en una oficina que despues se cerro, se la deja como estaba).
+        anterior = Agente.objects.filter(pk=self.pk).values("oficina_id", "cargo_interno_id").first() if self.pk else {}
+        for campo in ("oficina", "cargo_interno"):
+            oficina = getattr(self, campo)
+            if oficina is not None and not oficina.activo and (anterior or {}).get(f"{campo}_id") != oficina.pk:
+                raise ValidationError({campo: f"La oficina '{oficina}' está dada de baja."})
 
     def __str__(self):
         if self.agente_personal_transitorio:
@@ -480,17 +500,170 @@ class ActividadEspecifica(models.Model):
     def __str__(self):
         return self.actividad_especifica_nombre
 
-class Oficina(models.Model):
+NIVELES_ORGANIGRAMA = ("directorio", "gerencia", "direccion", "departamento")
+MOTIVO_SINCRONIZACION = "Sincronización de jerarquía del organigrama"
+
+
+class UnidadOrganica(models.Model):
+    """Base de los niveles del organigrama (Directorio > Gerencia > Direccion >
+    Departamento) y de Oficina, el nodo del arbol al que se asignan los agentes.
+
+    Cuando cambia el organigrama las unidades no se eliminan: se dan de baja
+    (activo=False), para que viaticos, licencias, resoluciones y el historial de los
+    agentes sigan apuntando a la unidad que existia en ese momento. Una unidad dada de
+    baja no se ofrece al elegir oficina o dependencia."""
+    NIVEL = None  # uno de NIVELES_ORGANIGRAMA (None en Oficina)
+
+    activo = models.BooleanField("Activa", default=True)
+    fecha_baja = models.DateField("Fecha de baja", blank=True, null=True)
+
+    class Meta:
+        abstract = True
+
+    def unidad_padre(self):
+        """Unidad de la que depende directamente (la mas especifica cargada), o None."""
+        return None
+
+    def niveles(self):
+        """{nivel: unidad} de esta unidad y sus ancestros, siguiendo siempre el padre mas
+        especifico (ej. la Gerencia de un Departamento sale de su Direccion, no de la
+        copia guardada en el propio Departamento)."""
+        padre = self.unidad_padre()
+        niveles = padre.niveles() if padre else {}
+        niveles[self.NIVEL] = self
+        return niveles
+
+    def dependientes_directos(self):
+        """Querysets de las unidades que dependen directamente de esta."""
+        return []
+
+    def oficinas_propias(self):
+        """Oficinas cuyo nivel mas especifico es esta unidad."""
+        mas_especificos = NIVELES_ORGANIGRAMA[NIVELES_ORGANIGRAMA.index(self.NIVEL) + 1:]
+        return Oficina.objects.filter(
+            **{f"cargo_{self.NIVEL}": self},
+            **{f"cargo_{nivel}__isnull": True for nivel in mas_especificos},
+        )
+
+    def bloqueos_baja(self):
+        """Motivos por los que esta unidad todavia no se puede dar de baja."""
+        bloqueos = []
+        for queryset in self.dependientes_directos():
+            activas = list(queryset.filter(activo=True))
+            if activas:
+                bloqueos.append(
+                    f"{queryset.model._meta.verbose_name_plural.lower()} sin dar de baja "
+                    f"({', '.join(map(str, activas))})"
+                )
+        oficinas = self.oficinas_propias()
+        agentes = Agente.objects.filter(activo=True).filter(
+            Q(oficina__in=oficinas) | Q(cargo_interno__in=oficinas)
+        ).distinct().count()
+        if agentes:
+            bloqueos.append(f"{agentes} agente(s) activo(s) asignado(s)")
+        return bloqueos
+
+    def clean(self):
+        super().clean()
+        if self.activo:
+            padre = self.unidad_padre()
+            if padre is not None and not padre.activo:
+                raise ValidationError({
+                    "activo": f"No puede estar activa: {padre._meta.verbose_name.lower()} '{padre}' está de baja.",
+                })
+        elif self.pk:
+            bloqueos = self.bloqueos_baja()
+            if bloqueos:
+                raise ValidationError({
+                    "activo": f"No se puede dar de baja mientras tenga {'; '.join(bloqueos)}. "
+                    "Reasígnelos (acción 'Reestructurar' en Oficinas) o délos de baja primero.",
+                })
+
+    def save(self, *args, **kwargs):
+        if self.activo:
+            self.fecha_baja = None
+        elif not self.fecha_baja:
+            self.fecha_baja = timezone.localdate()
+        creada = self._state.adding
+        super().save(*args, **kwargs)
+        if creada and self.NIVEL and not self.oficinas_propias().exists():
+            # Toda unidad tiene su Oficina (el nodo al que se asignan agentes): se crea con
+            # ella, en vez de tener que crearla aparte o correr crear_oficinas.
+            Oficina.objects.create(**{f"cargo_{self.NIVEL}": self}, activo=self.activo)
+        if not self.activo:
+            # Las oficinas de la unidad son solo su nodo en el arbol: se dan de baja con ella
+            # (clean() ya verifico que no tengan agentes activos).
+            for oficina in self.oficinas_propias().filter(activo=True):
+                oficina.activo = False
+                oficina.fecha_baja = self.fecha_baja
+                oficina.save()
+        self.sincronizar_dependientes()
+
+    def oficina_principal(self):
+        """La Oficina activa de esta unidad (la mas antigua, si por error hubiera mas de una)."""
+        return self.oficinas_propias().filter(activo=True).order_by("pk").first()
+
+    def designaciones(self):
+        """Designaciones de autoridad de esta unidad, de la mas reciente a la mas antigua."""
+        return DesignacionAutoridad.objects.filter(**{f"designacion_{self.NIVEL}": self}).order_by(
+            "-designacion_desde", "-pk",
+        )
+
+    def designacion_vigente(self):
+        return self.designaciones().filter(designacion_hasta__isnull=True).first()
+
+    def autoridad_en(self, fecha):
+        """Agente a cargo de la unidad en `fecha` (para firmas de documentos de esa fecha).
+
+        Las designaciones importadas (las autoridades que ya estaban cargadas al crear el
+        registro de designaciones) tienen un "desde" aproximado: la persona ya estaba antes.
+        Por eso, para una fecha anterior a la primera designacion, si esa primera es
+        importada se la toma como vigente; asi los documentos viejos salen como siempre."""
+        designaciones = self.designaciones().select_related("designacion_agente")
+        designacion = designaciones.filter(
+            Q(designacion_hasta__isnull=True) | Q(designacion_hasta__gte=fecha), designacion_desde__lte=fecha,
+        ).first()
+        if designacion is None:
+            primera = designaciones.order_by("designacion_desde", "pk").first()
+            if primera is not None and primera.designacion_importada and fecha < primera.designacion_desde:
+                designacion = primera
+        return designacion.designacion_agente if designacion else None
+
+    def sincronizar_dependientes(self):
+        """Las Oficinas guardan copia de todos sus niveles (cargo_directorio, cargo_gerencia...)
+        para poder filtrar por cualquiera. Si esta unidad cambio de quien depende, actualiza
+        esa copia en las Oficinas que cuelgan de ella, en vez de tener que recrearlas."""
+        niveles = self.niveles()
+        ancestros = NIVELES_ORGANIGRAMA[:NIVELES_ORGANIGRAMA.index(self.NIVEL)]
+        if not ancestros:
+            return
+        desactualizada = Q()
+        for nivel in ancestros:
+            esperado = niveles.get(nivel)
+            if esperado is None:
+                desactualizada |= Q(**{f"cargo_{nivel}__isnull": False})
+            else:
+                desactualizada |= ~Q(**{f"cargo_{nivel}": esperado}) | Q(**{f"cargo_{nivel}__isnull": True})
+        for oficina in Oficina.objects.filter(desactualizada, **{f"cargo_{self.NIVEL}": self}):
+            oficina.sincronizar_jerarquia()
+
+
+class Oficina(UnidadOrganica):
     class Meta:
         verbose_name = "Oficina"
         verbose_name_plural = "Oficinas"
     
-    cargo_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE, blank=True, null=True)
-    cargo_gerencia = models.ForeignKey("Gerencia", on_delete=models.CASCADE, blank=True, null=True)
-    cargo_direccion = models.ForeignKey("Direccion", on_delete=models.CASCADE, blank=True, null=True)
-    cargo_departamento = models.ForeignKey("Departamento", on_delete=models.CASCADE, blank=True, null=True)
+    cargo_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT, blank=True, null=True)
+    cargo_gerencia = models.ForeignKey("Gerencia", on_delete=models.PROTECT, blank=True, null=True)
+    cargo_direccion = models.ForeignKey("Direccion", on_delete=models.PROTECT, blank=True, null=True)
+    cargo_departamento = models.ForeignKey("Departamento", on_delete=models.PROTECT, blank=True, null=True)
+    sucesora = models.ForeignKey(
+        "self", verbose_name="Reemplazada por", related_name="predecesoras",
+        on_delete=models.PROTECT, blank=True, null=True,
+        help_text="Oficina que absorbió a esta (y a sus agentes) cuando se la dio de baja.",
+    )
     cargos_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    cargos_history = HistoricalRecords()
+    cargos_history = HistoricalRecords(bases=[HistorialDeCarga])
 
     def __str__(self):
         parts = [
@@ -500,47 +673,63 @@ class Oficina(models.Model):
         ]
         return " - ".join(parts) if parts else f"Oficina {self.pk}"
 
+    @property
+    def nodo(self):
+        """Unidad mas especifica elegida: la Oficina se ubica en ese punto del arbol."""
+        return self.cargo_departamento or self.cargo_direccion or self.cargo_gerencia or self.cargo_directorio
+
+    def unidad_padre(self):
+        return self.nodo
+
+    def oficinas_propias(self):
+        return Oficina.objects.filter(pk=self.pk)
+
+    def sincronizar_dependientes(self):
+        pass
+
+    def jerarquia_esperada(self):
+        """{nivel: unidad o None} derivado del nodo, para todos los niveles."""
+        nodo = self.nodo
+        niveles = nodo.niveles() if nodo else {}
+        return {nivel: niveles.get(nivel) for nivel in NIVELES_ORGANIGRAMA}
+
+    def sincronizar_jerarquia(self):
+        """Corrige los niveles copiados si no coinciden con el nodo. Devuelve si cambio algo."""
+        esperada = self.jerarquia_esperada()
+        if all(getattr(self, f"cargo_{nivel}_id") == (unidad.pk if unidad else None) for nivel, unidad in esperada.items()):
+            return False
+        self._change_reason = MOTIVO_SINCRONIZACION
+        self.save()
+        return True
+
     def clean(self):
         """Una Oficina es un nodo del arbol Directorio > Gerencia > Direccion > Departamento:
         se ubica en el nivel mas profundo que se le asigne (cargo_departamento, si no
         cargo_direccion, si no cargo_gerencia) y los niveles superiores se derivan de ese
         nodo en vez de elegirse por separado, para que no puedan quedar inconsistentes
         entre si (ej. una Direccion que en realidad depende de otra Gerencia)."""
+        nodo = self.nodo
+        if nodo is not None:
+            for nivel, esperado in self.jerarquia_esperada().items():
+                field_name = f"cargo_{nivel}"
+                actual_id = getattr(self, f"{field_name}_id")
+                if actual_id and actual_id != (esperado.pk if esperado else None):
+                    raise ValidationError({
+                        field_name: (
+                            f"No coincide con la jerarquia del nivel mas especifico elegido (deberia ser '{esperado}')."
+                            if esperado else f"'{nodo}' no depende de esta unidad: deje el campo vacío."
+                        )
+                    })
+                setattr(self, field_name, esperado)
         super().clean()
 
-        if self.cargo_departamento_id:
-            departamento = self.cargo_departamento
-            direccion = departamento.departamento_direccion
-            gerencia = departamento.departamento_gerencia or (direccion.direccion_gerencia if direccion else None)
-            directorio = (
-                departamento.departamento_directorio
-                or (gerencia.gerencia_directorio if gerencia else None)
-                or (direccion.direccion_directorio if direccion else None)
-            )
-        elif self.cargo_direccion_id:
-            direccion = self.cargo_direccion
-            gerencia = direccion.direccion_gerencia
-            directorio = direccion.direccion_directorio or (gerencia.gerencia_directorio if gerencia else None)
-        elif self.cargo_gerencia_id:
-            direccion = None
-            gerencia = self.cargo_gerencia
-            directorio = gerencia.gerencia_directorio
-        else:
-            direccion = gerencia = directorio = None
-
-        for field_name, expected in (
-            ("cargo_direccion", direccion),
-            ("cargo_gerencia", gerencia),
-            ("cargo_directorio", directorio),
-        ):
-            if expected is None:
-                continue
-            current_id = getattr(self, f"{field_name}_id")
-            if current_id and current_id != expected.id:
-                raise ValidationError({
-                    field_name: f"No coincide con la jerarquia del nivel mas especifico elegido (deberia ser '{expected}')."
-                })
-            setattr(self, field_name, expected)
+    def save(self, *args, **kwargs):
+        # Fuera de los formularios (imports, comandos, la API) tambien se deriva la jerarquia
+        # del nodo, igual que en clean().
+        if self.nodo is not None:
+            for nivel, unidad in self.jerarquia_esperada().items():
+                setattr(self, f"cargo_{nivel}", unidad)
+        super().save(*args, **kwargs)
 
 class CargoTipo(models.Model):
     class Meta:
@@ -555,7 +744,7 @@ class CargoTipo(models.Model):
     def __str__(self):
         return self.cargotipo
 
-class Directorio(models.Model):
+class Directorio(UnidadOrganica):
     class Meta:
         # Ej. Presidencia, Vocalia 1, Vocalia 2, etc.
         verbose_name = "Directorio"
@@ -563,72 +752,235 @@ class Directorio(models.Model):
     
     directorio_nombre = models.CharField("Directorio", max_length=200)
     directorio_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    directorio_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    directorio_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     directorio_cuof = models.CharField("CUOF", max_length=10)
     directorio_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     directorio_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    directorio_history = HistoricalRecords()
+    directorio_history = HistoricalRecords(bases=[HistorialDeCarga])
+
+    NIVEL = "directorio"
 
     def __str__(self):
         return self.directorio_nombre
 
-class Gerencia(models.Model):
+    def dependientes_directos(self):
+        return [
+            Gerencia.objects.filter(gerencia_directorio=self),
+            Direccion.objects.filter(direccion_directorio=self, direccion_gerencia__isnull=True),
+            Departamento.objects.filter(
+                departamento_directorio=self, departamento_gerencia__isnull=True, departamento_direccion__isnull=True,
+            ),
+        ]
+
+class Gerencia(UnidadOrganica):
     class Meta:
         verbose_name = "Gerencia"
         verbose_name_plural = "Gerencias"
 
-    gerencia_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE)
+    gerencia_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT)
     gerencia_nombre = models.CharField("Gerencia", max_length=200)
     gerencia_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    gerencia_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    gerencia_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     gerencia_cuof = models.CharField("CUOF", max_length=10)
     gerencia_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     gerencia_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
     gerencia_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    gerencia_history = HistoricalRecords()
+    gerencia_history = HistoricalRecords(bases=[HistorialDeCarga])
+
+    NIVEL = "gerencia"
 
     def __str__(self):
         return self.gerencia_nombre
 
-class Direccion(models.Model):
+    def unidad_padre(self):
+        return self.gerencia_directorio
+
+    def dependientes_directos(self):
+        return [
+            Direccion.objects.filter(direccion_gerencia=self),
+            Departamento.objects.filter(departamento_gerencia=self, departamento_direccion__isnull=True),
+        ]
+
+class Direccion(UnidadOrganica):
     class Meta:
         verbose_name = "Dirección"
         verbose_name_plural = "Direcciones"
 
-    direccion_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE, null=True, blank=True)
-    direccion_gerencia = models.ForeignKey("Gerencia", on_delete=models.CASCADE, null=True, blank=True)
+    direccion_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT, null=True, blank=True)
+    direccion_gerencia = models.ForeignKey("Gerencia", on_delete=models.PROTECT, null=True, blank=True)
     direccion_nombre = models.CharField("Direccion", max_length=200)
     direccion_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    direccion_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    direccion_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     direccion_cuof = models.CharField("CUOF", max_length=10)
     direccion_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     direccion_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
     direccion_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    direccion_history = HistoricalRecords()
+    direccion_history = HistoricalRecords(bases=[HistorialDeCarga])
+
+    NIVEL = "direccion"
 
     def __str__(self):
         return self.direccion_nombre
 
-class Departamento(models.Model):
+    def unidad_padre(self):
+        return self.direccion_gerencia or self.direccion_directorio
+
+    def dependientes_directos(self):
+        return [Departamento.objects.filter(departamento_direccion=self)]
+
+    def sincronizar_dependientes(self):
+        # Los Departamentos guardan copia de la Gerencia de su Direccion.
+        if self.direccion_gerencia_id:
+            desactualizados = Q(departamento_gerencia__isnull=True) | ~Q(departamento_gerencia_id=self.direccion_gerencia_id)
+        else:
+            desactualizados = Q(departamento_gerencia__isnull=False)
+        for departamento in Departamento.objects.filter(desactualizados, departamento_direccion=self):
+            departamento._change_reason = MOTIVO_SINCRONIZACION
+            departamento.save()
+        super().sincronizar_dependientes()
+
+class Departamento(UnidadOrganica):
     class Meta:
         verbose_name = "Departamento"
         verbose_name_plural = "Departamentos"
     
-    departamento_directorio = models.ForeignKey("Directorio", on_delete=models.CASCADE, null=True, blank=True)
-    departamento_gerencia = models.ForeignKey("Gerencia", on_delete=models.CASCADE, null=True, blank=True)
-    departamento_direccion = models.ForeignKey("Direccion", on_delete=models.CASCADE, null=True, blank=True)
+    departamento_directorio = models.ForeignKey("Directorio", on_delete=models.PROTECT, null=True, blank=True)
+    departamento_gerencia = models.ForeignKey("Gerencia", on_delete=models.PROTECT, null=True, blank=True)
+    departamento_direccion = models.ForeignKey("Direccion", on_delete=models.PROTECT, null=True, blank=True)
     departamento_nombre = models.CharField("Departamento", max_length=200)
     departamento_autoridad_a_cargo = models.CharField("Autoridad a Cargo", max_length=200, null=True, blank=True)
-    departamento_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.CASCADE, null=True, blank=True)
+    departamento_autoridad_a_cargo_fk = models.ForeignKey("Agente", on_delete=models.SET_NULL, null=True, blank=True)
     departamento_cuof = models.CharField("CUOF", max_length=10)
     departamento_ungi = models.CharField("UNGI", max_length=10, null=True, blank=True)
     departamento_responsabilidadprimaria = models.TextField("Responsabilidad Primaria", null=True, blank=True)
     departamento_uuid = models.UUIDField(default=compat.uuid7, editable=False)
-    departamento_history = HistoricalRecords()
+    departamento_history = HistoricalRecords(bases=[HistorialDeCarga])
+
+    NIVEL = "departamento"
 
     def __str__(self):
         return self.departamento_nombre
+
+    def unidad_padre(self):
+        return self.departamento_direccion or self.departamento_gerencia or self.departamento_directorio
+
+    def save(self, *args, **kwargs):
+        # departamento_gerencia es copia de la Gerencia de su Direccion (se usa para filtrar).
+        if self.departamento_direccion_id:
+            self.departamento_gerencia_id = self.departamento_direccion.direccion_gerencia_id
+        super().save(*args, **kwargs)
     
+class CargaOrganigrama(models.Model):
+    """Una sesion de carga de cambios del organigrama dispuestos por un instrumento (ej. un
+    decreto que aprueba una estructura nueva). Mientras esta abierta, los cambios hechos desde
+    el editor del organigrama llevan ese instrumento como motivo y rigen desde la fecha de
+    vigencia (ver personalizador.organigrama.en_carga), aunque se carguen despues."""
+
+    class Meta:
+        verbose_name = "Carga por instrumento"
+        verbose_name_plural = "Cargas por instrumento"
+        ordering = ("-carga_inicio",)
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(carga_resolucion__isnull=True) | Q(carga_decreto__isnull=True),
+                name="cargaorganigrama_un_solo_instrumento",
+            ),
+        ]
+
+    carga_resolucion = models.ForeignKey("secretariador.InstrumentosLegalesResoluciones", verbose_name="Resolución", related_name="cargas_organigrama", on_delete=models.PROTECT, blank=True, null=True)
+    carga_decreto = models.ForeignKey("secretariador.InstrumentosLegalesDecretos", verbose_name="Decreto", related_name="cargas_organigrama", on_delete=models.PROTECT, blank=True, null=True)
+    carga_instrumento_texto = models.CharField(
+        "Otro instrumento", max_length=200, blank=True, default="",
+        help_text="Si el instrumento no está cargado en el sistema (ej. un decreto provincial).",
+    )
+    carga_vigencia = models.DateField("Vigencia desde", help_text="Desde cuándo rigen los cambios.")
+    carga_usuario = models.ForeignKey(CustomUser, verbose_name="Usuario", related_name="cargas_organigrama", on_delete=models.PROTECT, blank=True, null=True)
+    carga_inicio = models.DateTimeField("Inicio", auto_now_add=True)
+    carga_fin = models.DateTimeField("Fin", blank=True, null=True)
+
+    @property
+    def instrumento(self):
+        return self.carga_resolucion or self.carga_decreto or self.carga_instrumento_texto
+
+    @property
+    def abierta(self):
+        return self.carga_fin is None
+
+    def __str__(self):
+        return f"{self.instrumento} (vigente desde {self.carga_vigencia:%d/%m/%Y})"
+
+
+class DesignacionAutoridad(models.Model):
+    """Designacion de un agente a cargo de una unidad del organigrama (Directorio, Gerencia,
+    Direccion o Departamento), con el instrumento que la dispuso.
+
+    Una designacion sigue vigente hasta que se designa a otra persona en la misma unidad: ahi
+    se cierra sola (designacion_hasta). Los instrumentos no suelen fijar un plazo, por eso no
+    se carga una fecha de fin. La designacion vigente se copia en el campo *_autoridad_a_cargo_fk
+    (y en el texto *_autoridad_a_cargo) de la unidad, que es lo que leen las firmas de
+    certificados y resoluciones. Se crean con personalizador.organigrama.designar_autoridad."""
+
+    CARACTER_TITULAR = "TIT"
+    CARACTER_INTERINO = "INT"
+    CARACTER_A_CARGO = "ACA"
+    CARACTER_CHOICES = [
+        (CARACTER_TITULAR, "Titular"),
+        (CARACTER_INTERINO, "Interino"),
+        (CARACTER_A_CARGO, "A cargo"),
+    ]
+
+    class Meta:
+        verbose_name = "Designación de autoridad"
+        verbose_name_plural = "Designaciones de autoridad"
+        ordering = ("-designacion_desde", "-pk")
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(designacion_directorio__isnull=False, designacion_gerencia__isnull=True, designacion_direccion__isnull=True, designacion_departamento__isnull=True)
+                    | Q(designacion_directorio__isnull=True, designacion_gerencia__isnull=False, designacion_direccion__isnull=True, designacion_departamento__isnull=True)
+                    | Q(designacion_directorio__isnull=True, designacion_gerencia__isnull=True, designacion_direccion__isnull=False, designacion_departamento__isnull=True)
+                    | Q(designacion_directorio__isnull=True, designacion_gerencia__isnull=True, designacion_direccion__isnull=True, designacion_departamento__isnull=False)
+                ),
+                name="designacionautoridad_una_sola_unidad",
+            ),
+            models.CheckConstraint(
+                condition=Q(designacion_resolucion__isnull=True) | Q(designacion_decreto__isnull=True),
+                name="designacionautoridad_un_solo_instrumento",
+            ),
+        ]
+
+    designacion_directorio = models.ForeignKey("Directorio", verbose_name="Directorio", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_gerencia = models.ForeignKey("Gerencia", verbose_name="Gerencia", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_direccion = models.ForeignKey("Direccion", verbose_name="Dirección", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_departamento = models.ForeignKey("Departamento", verbose_name="Departamento", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_agente = models.ForeignKey("Agente", verbose_name="Agente", related_name="designaciones_autoridad", on_delete=models.PROTECT)
+    designacion_caracter = models.CharField("Carácter", max_length=3, choices=CARACTER_CHOICES, default=CARACTER_TITULAR)
+    designacion_desde = models.DateField("Desde")
+    designacion_hasta = models.DateField("Hasta", blank=True, null=True, editable=False, help_text="Se completa sola al designar a otra persona en la unidad.")
+    designacion_resolucion = models.ForeignKey("secretariador.InstrumentosLegalesResoluciones", verbose_name="Resolución", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_decreto = models.ForeignKey("secretariador.InstrumentosLegalesDecretos", verbose_name="Decreto", related_name="designaciones_autoridad", on_delete=models.PROTECT, blank=True, null=True)
+    designacion_observaciones = models.TextField("Observaciones", blank=True, default="")
+    designacion_importada = models.BooleanField(
+        "Importada", default=False, editable=False,
+        help_text="Creada a partir de la autoridad que ya estaba cargada; la fecha desde es aproximada (sale del historial).",
+    )
+    designacion_uuid = models.UUIDField(default=compat.uuid7, editable=False)
+    designacion_history = HistoricalRecords(bases=[HistorialDeCarga])
+
+    NIVELES = ("directorio", "gerencia", "direccion", "departamento")
+
+    @property
+    def unidad(self):
+        return next((getattr(self, f"designacion_{n}") for n in self.NIVELES if getattr(self, f"designacion_{n}_id")), None)
+
+    @property
+    def instrumento(self):
+        return self.designacion_resolucion or self.designacion_decreto
+
+    def __str__(self):
+        return f"{self.designacion_agente} - {self.get_designacion_caracter_display()} de {self.unidad} desde {self.designacion_desde:%d/%m/%Y}"
+
+
 class RepresentanteTecnico(models.Model):
     class Meta:
         verbose_name = "Representante Técnico"
@@ -1056,8 +1408,8 @@ class LicenciaPermiso(models.Model):
         if (self.licenciapermiso_tipo_id and self.licenciapermiso_agente_id and self.licenciapermiso_fecha_desde
                 and self.licenciapermiso_cantidad is not None and not self.licenciapermiso_anulada):
             from personalizador.licencias import (
-                LICENCIA_ANUAL_ADELANTADA_NOMBRE, balance_tipo,
-                resolver_periodo_para_licencia, get_or_create_periodo_agente,
+                LICENCIA_ANUAL_ADELANTADA_NOMBRE, LICENCIA_ANUAL_ORDINARIA_NOMBRE, balance_tipo,
+                dias_computados, resolver_periodo_para_licencia, get_or_create_periodo_agente,
             )
 
             tipo = self.licenciapermiso_tipo
@@ -1066,6 +1418,29 @@ class LicenciaPermiso(models.Model):
                 self.licenciapermiso_periodo = periodo
                 if periodo.periodolicencia_categoria == "LOR_ANUAL":
                     get_or_create_periodo_agente(self.licenciapermiso_agente, periodo)
+
+            sin_fecha_ingreso = (
+                "El agente no tiene cargada la fecha de ingreso, por lo que no se puede "
+                "calcular su cupo de licencia anual. Cárguela en la ficha del agente y "
+                "vuelva a intentar."
+            )
+
+            # Art. 7: una Anual no puede superar lo que queda del cupo de su período
+            # (que comparte con los adelantos del Art. 10). Las fracciones de un
+            # corte se validan arriba contra el saldo del corte, no contra el cupo.
+            if (tipo.tipolicenciapermiso_categoria == "LOR" and tipo.tipolicenciapermiso_nombre == LICENCIA_ANUAL_ORDINARIA_NOMBRE
+                    and periodo is not None and not self.licenciapermiso_saldo_de_corte_id):
+                disponible = balance_tipo(self.licenciapermiso_agente, tipo, periodo.periodolicencia_anio)["disponibles"]
+                if self.pk:
+                    # Al editar, lo que este mismo registro ya descontaba del período vuelve al disponible.
+                    anterior = LicenciaPermiso.objects.filter(pk=self.pk).select_related("corte").first()
+                    if (anterior and not anterior.licenciapermiso_anulada and not anterior.licenciapermiso_saldo_de_corte_id
+                            and anterior.licenciapermiso_periodo_id == periodo.pk):
+                        disponible += dias_computados(anterior)
+                if dias_computados(self) > disponible:
+                    if not self.licenciapermiso_agente.fecha_ingreso:
+                        raise ValidationError({"licenciapermiso_cantidad": sin_fecha_ingreso})
+                    raise ValidationError({"licenciapermiso_cantidad": f"Supera el cupo disponible del período {periodo} ({max(disponible, 0)})."})
 
             if tipo.tipolicenciapermiso_categoria == "LOR" and tipo.tipolicenciapermiso_nombre == LICENCIA_ANUAL_ADELANTADA_NOMBRE:
                 anio = self.licenciapermiso_fecha_desde.year
@@ -1078,11 +1453,7 @@ class LicenciaPermiso(models.Model):
                             disponible += anterior[0]
                     if self.licenciapermiso_cantidad > disponible:
                         if not self.licenciapermiso_agente.fecha_ingreso:
-                            raise ValidationError({"licenciapermiso_cantidad": (
-                                "El agente no tiene cargada la fecha de ingreso, por lo que no se puede "
-                                "calcular su cupo de licencia anual. Cárguela en la ficha del agente y "
-                                "vuelva a intentar."
-                            )})
+                            raise ValidationError({"licenciapermiso_cantidad": sin_fecha_ingreso})
                         raise ValidationError({"licenciapermiso_cantidad": f"Supera el cupo disponible para adelantar ({disponible})."})
 
                 # No permitir adelantar contra el período de este fecha_desde (P)
@@ -1174,7 +1545,7 @@ class CorteLicencia(models.Model):
 
         if (self.cortelicencia_fecha_reintegro and self.cortelicencia_fecha_vencimiento
                 and self.cortelicencia_fecha_vencimiento <= self.cortelicencia_fecha_reintegro):
-            raise ValidationError({"cortelicencia_fecha_vencimiento": "Debe ser posterior a la fecha de reintegro."})
+            raise ValidationError({"cortelicencia_fecha_vencimiento": "Debe ser posterior a la fecha hasta del corte."})
 
     @property
     def dias_usados_saldo(self):

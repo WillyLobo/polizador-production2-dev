@@ -1,0 +1,312 @@
+{% extends "base.html" %}
+{% block content %}
+{% block title %}<title>Editar organigrama | Polizador</title>{% endblock title %}
+{{ form_media }}
+
+<style>
+  .org-arbol { max-height: 78vh; overflow: auto; }
+  .org-arbol ul { list-style: none; margin: 0; padding-left: 1.4rem; }
+  .org-arbol > ul { padding-left: 0; }
+  .org-fila { padding: .2rem .35rem; border-radius: .35rem; }
+  .org-fila:hover { background: var(--bs-tertiary-bg); }
+  .org-nodo.org-seleccionado > .org-fila { background: var(--bs-primary-bg-subtle); }
+  .org-nodo.org-contraido > ul { display: none; }
+  .org-nodo.org-contraido > .org-fila .org-toggle i { transform: rotate(-90deg); }
+  .org-nodo.org-oculto { display: none; }
+  .org-nodo.org-baja > .org-fila .org-nombre { text-decoration: line-through; color: var(--bs-secondary-color); }
+  .org-toggle { width: 1.1rem; color: inherit; }
+  .org-toggle i { display: inline-block; transition: transform .15s; }
+  .org-nombre { cursor: pointer; text-decoration: none; }
+  .org-nivel { width: 1.6rem; }
+  .org-codigo { font-family: var(--bs-font-monospace); font-size: .75rem; }
+  .org-nivel-directorio { background: #C98A2D; }
+  .org-nivel-gerencia { background: #2F6FB0; }
+  .org-nivel-direccion { background: #2F8F72; }
+  .org-nivel-departamento { background: #9C9587; }
+  .org-panel { position: sticky; top: 1rem; max-height: 85vh; overflow: auto; }
+  .org-fila[draggable="true"], #orgAgentes li[draggable="true"] { cursor: grab; }
+  .org-nodo.org-arrastrando > .org-fila { opacity: .45; }
+  .org-nodo.org-destino > .org-fila { outline: 2px dashed var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+</style>
+
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+  <div>
+    <h4 class="mb-1">{% if fecha %}Organigrama al {{ fecha|date:"d/m/Y" }}{% else %}Editar organigrama{% endif %}</h4>
+    <p class="text-muted small mb-0">Elegí una unidad para ver su autoridad, sus dependientes y sus agentes.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <form method="get" class="d-flex gap-1 align-items-center" id="orgFormFecha">
+      <label class="small text-muted text-nowrap" for="orgFecha">Ver al</label>
+      <input type="date" class="form-control form-control-sm" id="orgFecha" name="fecha" style="width: 10rem"
+             value="{{ fecha|date:"Y-m-d" }}"{% if fecha_minima %} min="{{ fecha_minima|date:"Y-m-d" }}"{% endif %} max="{{ fecha_maxima|date:"Y-m-d" }}">
+      {% if incluir_bajas %}<input type="hidden" name="bajas" value="1">{% endif %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Ver</button>
+      {% if fecha %}<a class="btn btn-sm btn-outline-primary text-nowrap" href="?{% if incluir_bajas %}bajas=1{% endif %}">Volver a hoy</a>{% endif %}
+    </form>
+    {% if editable and not carga %}
+    <button type="button" class="btn btn-sm btn-outline-secondary" hx-get="{% url "personalizador:organigrama-carga" %}" hx-target="#orgPanel"
+            title="Cargar los cambios que dispone un decreto o resolución, con su fecha de vigencia"><i class="bi bi-file-earmark-text me-1"></i>Carga por instrumento</button>
+    {% endif %}
+    <a class="btn btn-sm btn-outline-secondary" href="{% url "personalizador:organigrama" %}"><i class="bi bi-diagram-3 me-1"></i>Ver diagrama</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{% url "personalizador:ayuda-organigrama" %}" target="_blank" title="Manual de uso del editor"><i class="bi bi-question-circle me-1"></i>Ayuda</a>
+  </div>
+</div>
+{% if carga %}
+<div class="alert alert-warning py-2 small d-flex flex-wrap align-items-center gap-2">
+  <i class="bi bi-file-earmark-text"></i>
+  <span>Carga en curso: <strong>{{ carga.instrumento }}</strong>, vigente desde el <strong>{{ carga.carga_vigencia|date:"d/m/Y" }}</strong>.
+  Los cambios que hagas en el editor quedan con ese instrumento y esa fecha.</span>
+  <a class="btn btn-sm btn-outline-secondary ms-auto" href="{% url "personalizador:organigrama-carga-resumen" carga.pk %}" target="_blank">Ver lo cargado</a>
+  <form method="post" action="{% url "personalizador:organigrama-carga-terminar" %}" class="m-0">
+    {% csrf_token %}<button type="submit" class="btn btn-sm btn-warning">Terminar la carga</button>
+  </form>
+</div>
+{% endif %}
+{% if error_fecha %}
+<div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-triangle-fill me-1"></i>{{ error_fecha }} Se muestra el organigrama actual.</div>
+{% endif %}
+{% if fecha %}
+<div class="alert alert-info py-2 small">
+  <i class="bi bi-clock-history me-1"></i>Organigrama al <strong>{{ fecha|date:"d/m/Y" }}</strong>, reconstruido desde los historiales: solo lectura.
+  La autoridad de cada unidad es la designada a esa fecha.
+  {% if agentes_aproximados %}Las cantidades de agentes son aproximadas: sus movimientos se registran desde el {{ inicio_agentes|date:"d/m/Y" }}.{% endif %}
+</div>
+{% endif %}
+
+<div class="row g-3">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-body">
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          <input type="search" id="orgBuscar" class="form-control form-control-sm flex-grow-1" style="max-width: 22rem"
+                 placeholder="Buscar unidad, CUOF, UNGI o autoridad…" aria-label="Buscar en el organigrama">
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="orgExpandir">Expandir todo</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="orgContraer">Contraer todo</button>
+          <button type="button" class="btn btn-sm btn-outline-danger" id="orgVacantes"
+                  hx-get="{% url "personalizador:organigrama-vacantes" %}{% if fecha %}?fecha={{ fecha|date:"Y-m-d" }}{% endif %}" hx-target="#orgPanel"
+                  title="Unidades activas sin autoridad designada"><i class="bi bi-person-exclamation me-1"></i>Vacantes</button>
+          <div class="form-check form-switch ms-auto align-self-center">
+            <input class="form-check-input" type="checkbox" role="switch" id="orgBajas" {% if incluir_bajas %}checked{% endif %}>
+            <label class="form-check-label small" for="orgBajas">Mostrar dadas de baja</label>
+          </div>
+        </div>
+        <div class="small text-muted mb-2">
+          <span class="badge org-nivel org-nivel-directorio">D</span> Directorio
+          <span class="badge org-nivel org-nivel-gerencia ms-2">G</span> Gerencia
+          <span class="badge org-nivel org-nivel-direccion ms-2">Di</span> Dirección
+          <span class="badge org-nivel org-nivel-departamento ms-2">De</span> Departamento
+          <span class="ms-2"><span class="badge text-bg-light border">4 / 12</span> agentes activos en la unidad / con sus dependientes</span>
+        </div>
+        {% if editable %}
+        <div class="small text-muted mb-2"><i class="bi bi-arrows-move me-1"></i>Podés arrastrar una unidad sobre otra para cambiar su dependencia, o agentes del panel sobre una unidad para trasladarlos. Siempre se pide confirmación.</div>
+        {% endif %}
+        <div class="org-arbol" id="orgArbol">
+          <div id="orgLista">{% include "organigrama/_arbol.html" %}</div>
+          <p class="text-muted small d-none" id="orgSinResultados">No hay unidades que coincidan con la búsqueda.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="org-panel" id="orgPanel" aria-live="polite">
+      <div class="card"><div class="card-body text-muted small">Elegí una unidad del árbol.</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var arbol = document.getElementById("orgArbol");
+  var lista = document.getElementById("orgLista");
+  var buscar = document.getElementById("orgBuscar");
+  var urlArbol = "{% url "personalizador:organigrama-arbol" %}";
+
+  function nodos() { return Array.prototype.slice.call(lista.querySelectorAll(".org-nodo")); }
+  function nodo(clave) { return lista.querySelector('.org-nodo[data-clave="' + clave + '"]'); }
+
+  // Arranca mostrando hasta las Direcciones; los Departamentos quedan contraidos.
+  function contraerPorDefecto(li) { if (li.dataset.nivel === "direccion") li.classList.add("org-contraido"); }
+  nodos().forEach(contraerPorDefecto);
+
+  function seleccionar(li) {
+    nodos().forEach(function (n) { n.classList.remove("org-seleccionado"); });
+    if (!li) return;
+    li.classList.add("org-seleccionado");
+    history.replaceState(null, "", location.pathname + location.search + "#" + li.dataset.clave);
+  }
+
+  function expandirAncestros(li) {
+    var padre = li.parentElement.closest(".org-nodo");
+    while (padre) {
+      padre.classList.remove("org-contraido");
+      padre = padre.parentElement.closest(".org-nodo");
+    }
+  }
+
+  function mostrar(clave) {
+    var li = nodo(clave);
+    if (!li) return;
+    expandirAncestros(li);
+    seleccionar(li);
+    li.scrollIntoView({block: "nearest"});
+  }
+
+  arbol.addEventListener("click", function (e) {
+    var toggle = e.target.closest(".org-toggle");
+    if (toggle) {
+      var li = toggle.closest(".org-nodo");
+      li.classList.toggle("org-contraido");
+      toggle.setAttribute("aria-expanded", !li.classList.contains("org-contraido"));
+      return;
+    }
+    var nombre = e.target.closest(".org-nombre");
+    if (nombre) seleccionar(nombre.closest(".org-nodo"));
+  });
+
+  // Los links del panel (dependencia, dependientes) abren otra unidad: se la marca en el árbol.
+  document.getElementById("orgPanel").addEventListener("click", function (e) {
+    var link = e.target.closest("[data-org-clave]");
+    if (link) mostrar(link.dataset.orgClave);
+  });
+
+  // Los formularios del panel llegan por htmx: hay que inicializar sus select2.
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    if (e.detail.target.id === "orgPanel" && window.jQuery && $.fn.djangoSelect2) {
+      $(e.detail.target).find(".django-select2").djangoSelect2();
+    }
+  });
+
+  // Despues de un cambio desde el panel se recarga solo el árbol, conservando qué ramas
+  // estaban contraídas, la búsqueda y la unidad elegida.
+  document.body.addEventListener("organigramaCambiado", function (e) {
+    var contraidos = {};
+    nodos().forEach(function (li) { contraidos[li.dataset.clave] = li.classList.contains("org-contraido"); });
+    fetch(urlArbol + location.search, {headers: {"HX-Request": "true"}})
+      .then(function (r) { return r.text(); })
+      .then(function (html) {
+        lista.innerHTML = html;
+        htmx.process(lista);
+        nodos().forEach(function (li) {
+          if (li.dataset.clave in contraidos) li.classList.toggle("org-contraido", contraidos[li.dataset.clave]);
+          else contraerPorDefecto(li);
+        });
+        filtrar();
+        mostrar(e.detail.clave);
+      });
+  });
+
+  document.getElementById("orgExpandir").addEventListener("click", function () {
+    nodos().forEach(function (li) { li.classList.remove("org-contraido"); });
+  });
+  document.getElementById("orgContraer").addEventListener("click", function () {
+    nodos().forEach(function (li) { if (li.dataset.nivel !== "directorio") li.classList.add("org-contraido"); });
+  });
+
+  document.getElementById("orgBajas").addEventListener("change", function () {
+    var url = new URL(location.href);
+    if (this.checked) url.searchParams.set("bajas", "1"); else url.searchParams.delete("bajas");
+    location.href = url.toString();
+  });
+
+  // Busqueda: muestra las unidades que coinciden y sus ancestros (expandidos).
+  function filtrar() {
+    var termino = buscar.value.trim().toLowerCase();
+    var visibles = 0;
+    nodos().reverse().forEach(function (li) {
+      var coincide = !termino || li.dataset.texto.indexOf(termino) !== -1;
+      var hijoVisible = !!li.querySelector(":scope > ul > .org-nodo:not(.org-oculto)");
+      var visible = coincide || hijoVisible;
+      li.classList.toggle("org-oculto", !visible);
+      if (termino && hijoVisible) li.classList.remove("org-contraido");
+      if (visible) visibles++;
+    });
+    document.getElementById("orgSinResultados").classList.toggle("d-none", visibles > 0);
+  }
+  buscar.addEventListener("input", filtrar);
+
+  // --- Arrastrar y soltar ---
+  // Soltar nunca aplica el cambio: abre en el panel el formulario de la acción con el
+  // destino ya elegido, y se confirma (o cancela) ahí. Los botones siguen funcionando.
+  var ORDEN = {directorio: 0, gerencia: 1, direccion: 2, departamento: 3};
+  var arrastre = null;  // {tipo: "unidad", li} | {tipo: "agentes", ids, url}
+
+  function limpiarArrastre() {
+    lista.querySelectorAll(".org-arrastrando, .org-destino").forEach(function (li) {
+      li.classList.remove("org-arrastrando", "org-destino");
+    });
+    arrastre = null;
+  }
+
+  function destinoValido(li) {
+    if (!arrastre || !li || li.classList.contains("org-baja")) return false;
+    if (arrastre.tipo === "agentes") return true;
+    var origen = arrastre.li;
+    if (li === origen || ORDEN[li.dataset.nivel] >= ORDEN[origen.dataset.nivel]) return false;
+    return origen.parentElement.closest(".org-nodo") !== li;  // ya depende de esa
+  }
+
+  lista.addEventListener("dragstart", function (e) {
+    var fila = e.target.closest && e.target.closest('.org-fila[draggable="true"]');
+    if (!fila) return;
+    var li = fila.closest(".org-nodo");
+    arrastre = {tipo: "unidad", li: li};
+    li.classList.add("org-arrastrando");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", li.dataset.clave);
+  });
+
+  document.getElementById("orgPanel").addEventListener("dragstart", function (e) {
+    var item = e.target.closest && e.target.closest("li[data-agente]");
+    if (!item) return;
+    var form = item.closest("#orgAgentes");
+    var marcados = Array.prototype.map.call(form.querySelectorAll('input[name="agentes"]:checked'), function (i) { return i.value; });
+    // Si el arrastrado está marcado se llevan todos los marcados; si no, solo él.
+    var ids = marcados.indexOf(item.dataset.agente) !== -1 ? marcados : [item.dataset.agente];
+    arrastre = {tipo: "agentes", ids: ids, url: form.dataset.urlMover};
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", ids.join(","));
+  });
+
+  lista.addEventListener("dragover", function (e) {
+    var fila = e.target.closest && e.target.closest(".org-fila");
+    var li = fila && fila.closest(".org-nodo");
+    lista.querySelectorAll(".org-destino").forEach(function (n) { if (n !== li) n.classList.remove("org-destino"); });
+    if (destinoValido(li)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      li.classList.add("org-destino");
+    }
+  });
+
+  lista.addEventListener("drop", function (e) {
+    var fila = e.target.closest && e.target.closest(".org-fila");
+    var li = fila && fila.closest(".org-nodo");
+    if (!destinoValido(li)) { limpiarArrastre(); return; }
+    e.preventDefault();
+    var url;
+    if (arrastre.tipo === "unidad") {
+      seleccionar(arrastre.li);
+      url = arrastre.li.dataset.urlMover + "?nuevo_padre=" + encodeURIComponent(li.dataset.clave);
+    } else {
+      url = arrastre.url + "?" + arrastre.ids.map(function (id) { return "agentes=" + encodeURIComponent(id); }).join("&")
+        + "&destino=" + encodeURIComponent(li.dataset.clave);
+    }
+    limpiarArrastre();
+    htmx.ajax("GET", url, {target: "#orgPanel"});
+  });
+
+  document.addEventListener("dragend", limpiarArrastre);
+
+  // #nivel-pk en la URL vuelve a abrir esa unidad (al recargar o compartir el link).
+  if (location.hash.length > 1) {
+    var li = nodo(location.hash.slice(1));
+    if (li) {
+      mostrar(li.dataset.clave);
+      li.scrollIntoView({block: "center"});
+      // htmx todavia no proceso el arbol en este punto: se pide el panel directamente.
+      htmx.ajax("GET", li.querySelector(".org-nombre").getAttribute("hx-get"), {target: "#orgPanel"});
+    }
+  }
+})();
+</script>
+{% endblock %}

@@ -134,6 +134,60 @@ def get_or_create_periodo_agente(agente, periodo):
     )[0]
 
 
+def cupo_congelado(agente, anio):
+    """Compara el cupo congelado de `agente` en el período Anual `anio` con el que
+    corresponde según su legajo actual. Devuelve None si no hay nada congelado (en ese
+    caso el cupo ya se calcula en vivo).
+
+    `desactualizado` es siempre False sin `agente.fecha_ingreso`: el cálculo daría 0
+    días y no es un cupo válido por el cual reemplazar al congelado."""
+    snapshot = PeriodoLicenciaAgente.objects.filter(
+        periodolicenciaagente_agente=agente,
+        periodolicenciaagente_periodo__periodolicencia_categoria="LOR_ANUAL",
+        periodolicenciaagente_periodo__periodolicencia_anio=anio,
+    ).select_related("periodolicenciaagente_periodo").first()
+    if snapshot is None:
+        return None
+    guardado = snapshot.periodolicenciaagente_dias_correspondientes
+    calculado = dias_licencia_ordinaria_correspondientes(agente, anio)
+    return {
+        "snapshot": snapshot,
+        "guardado": guardado,
+        "calculado": calculado,
+        "desactualizado": bool(agente.fecha_ingreso) and guardado != calculado,
+    }
+
+
+def cupos_desactualizados():
+    """Cupos congelados (de todos los períodos Anual) que no coinciden con el legajo
+    actual del agente, del período más reciente al más viejo. Mismo criterio que
+    `cupo_congelado`: los agentes sin fecha de ingreso quedan afuera."""
+    snapshots = PeriodoLicenciaAgente.objects.filter(
+        periodolicenciaagente_periodo__periodolicencia_categoria="LOR_ANUAL",
+        periodolicenciaagente_agente__fecha_ingreso__isnull=False,
+    ).select_related(
+        "periodolicenciaagente_agente", "periodolicenciaagente_periodo",
+    ).prefetch_related(
+        "periodolicenciaagente_agente__instrumentos_legales",
+    ).order_by(
+        "-periodolicenciaagente_periodo__periodolicencia_anio",
+        "periodolicenciaagente_agente__agente_apellidos", "periodolicenciaagente_agente__agente_nombres",
+    )
+    filas = []
+    for snapshot in snapshots:
+        agente = snapshot.periodolicenciaagente_agente
+        anio = snapshot.periodolicenciaagente_periodo.periodolicencia_anio
+        guardado = snapshot.periodolicenciaagente_dias_correspondientes
+        calculado = dias_licencia_ordinaria_correspondientes(agente, anio)
+        if guardado != calculado:
+            anios, meses = divmod(antiguedad_meses(agente, date(anio, 12, 31)), 12)
+            filas.append({
+                "agente": agente, "anio": anio, "guardado": guardado, "calculado": calculado,
+                "antiguedad_anios": anios, "antiguedad_meses": meses,
+            })
+    return filas
+
+
 def vencimiento_saldo_corte(licencia):
     """Vencimiento por defecto del saldo pendiente de un corte de `licencia`: el
     día anterior al inicio del período siguiente de la misma categoría (Anual N ->
@@ -213,6 +267,19 @@ def dias_licencia_ordinaria_correspondientes(agente, anio):
     return 49
 
 
+def dias_computados(registro):
+    """Días que un LicenciaPermiso descuenta del cupo de su período: su
+    `licenciapermiso_cantidad`, salvo que tenga un CorteLicencia. En ese caso cuentan
+    los días gozados MÁS el saldo pendiente: ese saldo queda reservado en el corte
+    para las fracciones que lo consumen (que por eso no vuelven a descontar), así
+    que no vuelve al pozo del período. Solo vuelve al pozo lo que el corte no
+    reservó (cantidad - gozados - pendientes)."""
+    corte = getattr(registro, "corte", None)
+    if corte is not None:
+        return corte.cortelicencia_dias_gozados + corte.cortelicencia_dias_pendientes
+    return registro.licenciapermiso_cantidad
+
+
 def _cantidad_registrada(agente, tipo, anio):
     """Suma cruda de LicenciaPermiso no anuladas de `tipo` cuya fecha_desde cae en
     `anio`, sin aplicar ninguna regla de re-imputación entre años calendario. Se usa
@@ -221,9 +288,7 @@ def _cantidad_registrada(agente, tipo, anio):
 
     Las fracciones que consumen el saldo de un CorteLicencia (`licenciapermiso_saldo_de_corte`)
     quedan afuera: no consumen el cupo del año en que se usan, sino el saldo ya
-    descontado del cupo del año de la licencia original. El registro que fue cortado
-    cuenta, a su vez, solo los días efectivamente gozados (`corte.cortelicencia_dias_gozados`)
-    en vez de su `licenciapermiso_cantidad` completa."""
+    descontado del cupo del año de la licencia original (ver `dias_computados`)."""
     registros = LicenciaPermiso.objects.filter(
         licenciapermiso_agente=agente,
         licenciapermiso_tipo=tipo,
@@ -231,10 +296,7 @@ def _cantidad_registrada(agente, tipo, anio):
         licenciapermiso_saldo_de_corte__isnull=True,
         licenciapermiso_fecha_desde__year=anio,
     ).select_related("corte")
-    return sum(
-        registro.corte.cortelicencia_dias_gozados if hasattr(registro, "corte") else registro.licenciapermiso_cantidad
-        for registro in registros
-    )
+    return sum(dias_computados(registro) for registro in registros)
 
 
 def _cantidad_registrada_periodo(agente, tipo, periodo):
@@ -248,10 +310,7 @@ def _cantidad_registrada_periodo(agente, tipo, periodo):
         licenciapermiso_saldo_de_corte__isnull=True,
         licenciapermiso_periodo=periodo,
     ).select_related("corte")
-    return sum(
-        registro.corte.cortelicencia_dias_gozados if hasattr(registro, "corte") else registro.licenciapermiso_cantidad
-        for registro in registros
-    )
+    return sum(dias_computados(registro) for registro in registros)
 
 
 def dias_usados(agente, tipo, anio):

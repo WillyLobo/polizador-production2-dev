@@ -1,0 +1,41 @@
+{% with fecha_param=fecha|date:"Y-m-d" %}
+<div class="card{% if fecha %} border-info{% endif %}">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-person-exclamation text-danger-emphasis"></i>
+    <span class="fw-semibold">Unidades vacantes ({{ vacantes|length }})</span>
+    {% if fecha %}<span class="badge text-bg-info ms-auto">al {{ fecha|date:"d/m/Y" }}</span>{% endif %}
+  </div>
+  <div class="card-body small">
+    <p class="text-muted">Unidades activas sin autoridad designada{% if fecha %} a esa fecha{% endif %}, en el orden del organigrama.</p>
+    {% if vacantes %}
+    <ul class="list-unstyled mb-0">
+      {% for v in vacantes %}
+      <li class="d-flex gap-2 py-1{% if not forloop.last %} border-bottom{% endif %}">
+        <span class="badge org-nivel-{{ v.nodo.nivel }} align-self-start mt-1">{{ v.nodo.nombre_nivel }}</span>
+        <div class="flex-grow-1">
+          <a href="#{{ v.nodo.clave }}" data-org-clave="{{ v.nodo.clave }}" class="fw-semibold"
+             hx-get="{% url "personalizador:organigrama-unidad" v.nodo.nivel v.nodo.unidad.pk %}{% if fecha %}?fecha={{ fecha_param }}{% endif %}" hx-target="#orgPanel">{{ v.nodo.unidad }}</a>
+          {% if v.nodo.padre %}<span class="text-muted">· de {{ v.nodo.padre.unidad }}</span>{% endif %}
+          <div class="text-muted">
+            {% if v.ultima %}
+              Vacante desde el {{ v.desde|date:"d/m/Y" }} (antes: {{ v.ultima.designacion_agente.agente_nombreyapellido }}, {{ v.ultima.get_designacion_caracter_display|lower }})
+            {% else %}
+              Sin designaciones registradas
+            {% endif %}
+            · {{ v.nodo.agentes }} agente{{ v.nodo.agentes|pluralize }}
+          </div>
+        </div>
+        {% if puede_designar %}
+        <button type="button" class="btn btn-sm btn-outline-primary py-0 align-self-start"
+                hx-get="{% url "personalizador:organigrama-designar" v.nodo.nivel v.nodo.unidad.pk %}" hx-target="#orgPanel"
+                data-org-clave="{{ v.nodo.clave }}"><i class="bi bi-person-badge me-1"></i>Designar</button>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="mb-0">No hay unidades vacantes.</p>
+    {% endif %}
+  </div>
+</div>
+{% endwith %}

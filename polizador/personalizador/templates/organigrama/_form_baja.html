@@ -1,0 +1,10 @@
+{% if bloqueos %}
+<div class="alert alert-warning py-2 mb-0">
+  <div class="fw-semibold mb-1">Todavía no se puede dar de baja: tiene</div>
+  <ul class="mb-1">{% for bloqueo in bloqueos %}<li>{{ bloqueo }}</li>{% endfor %}</ul>
+  <div>Reasigná los agentes y cambiá de dependencia (o da de baja) las unidades dependientes primero.</div>
+</div>
+{% else %}
+<p class="mb-2">La unidad deja de ofrecerse en los formularios, pero viáticos, licencias y el historial siguen apuntando a ella. Se puede reactivar.</p>
+{% include "organigrama/_form_campos.html" %}
+{% endif %}

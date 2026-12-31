@@ -1,16 +1,22 @@
+from collections import Counter
+from datetime import date
+
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.mixins import PermissionRequiredMixin
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.http import Http404, HttpResponse, HttpResponseServerError
 from django.shortcuts import render, get_object_or_404, redirect
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views import generic
 
-from personalizador.models import LicenciaPermiso, Agente, CorteLicencia, PlantillaResolucionLicencia
+from personalizador.models import LicenciaPermiso, Agente, CorteLicencia, PeriodoLicenciaAgente, PlantillaResolucionLicencia
 from personalizador.forms.licenciapermisoforms import LicenciaPermisoForm, DevolucionHorasPermisoFormset
 from personalizador.licencias import (
-	resumen_agente, saldos_pendientes_agente, get_periodo,
+	antiguedad_meses, cupo_congelado, cupos_desactualizados, dias_usados, resumen_agente, saldos_pendientes_agente, get_periodo,
+	periodo_anual_vigente, tipo_anual_invierno,
 	LICENCIA_ANUAL_ORDINARIA_NOMBRE, LICENCIA_ANUAL_INVIERNO_NOMBRE,
 )
 from personalizador import resolucion_licencia
@@ -116,8 +122,87 @@ def ControlLicenciasAgente(request, pk):
 		"saldos_pendientes": saldos_pendientes_agente(agente),
 		"periodo_anual": get_periodo("LOR_ANUAL", anio),
 		"periodo_invierno": get_periodo("LOR_INVIERNO", anio),
+		"cupo": cupo_congelado(agente, anio),
 	}
 	return render(request, "licenciapermiso/control-licencias.html", context)
+
+
+@login_required
+@permission_required("personalizador.change_periodolicenciaagente", raise_exception=True)
+def PaginaListaCuposDesactualizados(request):
+	"""Agentes cuyo cupo congelado no coincide con su legajo, para actualizarlos."""
+	filas = cupos_desactualizados()
+	por_anio = sorted(Counter(fila["anio"] for fila in filas).items(), reverse=True)
+	try:
+		anio = int(request.GET["anio"])
+	except (KeyError, ValueError):
+		anio = None
+	return render(request, "licenciapermiso/lista-cupos-desactualizados.html", {
+		"filas": [fila for fila in filas if anio is None or fila["anio"] == anio],
+		"por_anio": por_anio,
+		"total": len(filas),
+		"anio": anio,
+		"origen": "listado-anio" if anio else "listado",
+	})
+
+
+@login_required
+@permission_required("personalizador.change_periodolicenciaagente", raise_exception=True)
+def recalcular_cupo_agente(request, pk, anio):
+	"""Reemplaza el cupo congelado de un período Anual por el que corresponde al legajo
+	actual. El GET muestra ambos valores; el POST aplica solo el valor que se confirmó."""
+	agente = get_object_or_404(Agente, pk=pk)
+	# Desde el listado de cupos desactualizados se vuelve al listado (con su filtro de
+	# año), para seguir con el próximo agente. El form postea a la misma URL, con `origen`.
+	origen = request.GET.get("origen")
+	if origen in ("listado", "listado-anio"):
+		volver = reverse("personalizador:lista-cupos-desactualizados")
+		if origen == "listado-anio":
+			volver += f"?anio={anio}"
+	else:
+		volver = f"{reverse('personalizador:control-licencias-agente', args=[agente.pk])}?anio={anio}"
+
+	if request.method == "POST":
+		with transaction.atomic():
+			# Bloquea la fila para que dos confirmaciones simultáneas no se pisen.
+			list(PeriodoLicenciaAgente.objects.select_for_update().filter(
+				periodolicenciaagente_agente=agente, periodolicenciaagente_periodo__periodolicencia_anio=anio))
+			cupo = cupo_congelado(agente, anio)
+			if cupo and cupo["desactualizado"]:
+				confirmado = (request.POST.get("guardado"), request.POST.get("calculado"))
+				if confirmado != (str(cupo["guardado"]), str(cupo["calculado"])):
+					messages.warning(request, "Los datos cambiaron desde que se abrió la página. Revise los valores y confirme de nuevo.")
+					return redirect(request.get_full_path())
+				snapshot = cupo["snapshot"]
+				snapshot.periodolicenciaagente_dias_correspondientes = cupo["calculado"]
+				snapshot.save()
+				messages.success(request, f"Cupo {anio} de {agente.agente_apellidoynombre_coma} actualizado: de {cupo['guardado']} a {cupo['calculado']} días.")
+				return redirect(volver)
+	else:
+		cupo = cupo_congelado(agente, anio)
+
+	if not cupo or not cupo["desactualizado"]:
+		if not agente.fecha_ingreso:
+			messages.error(request, "El agente no tiene cargada la fecha de ingreso: cárguela en su ficha antes de recalcular el cupo.")
+		else:
+			messages.info(request, f"El cupo {anio} ya está actualizado.")
+		return redirect(volver)
+
+	tipo_anual, _ = tipo_anual_invierno()
+	usados = dias_usados(agente, tipo_anual, anio) if tipo_anual else 0
+	anios, meses = divmod(antiguedad_meses(agente, date(anio, 12, 31)), 12)
+	return render(request, "licenciapermiso/recalcular-cupo.html", {
+		"agente": agente,
+		"anio": anio,
+		"cupo": cupo,
+		"usados": usados,
+		"disponibles_guardado": cupo["guardado"] - usados,
+		"disponibles_calculado": cupo["calculado"] - usados,
+		"antiguedad_anios": anios,
+		"antiguedad_meses": meses,
+		"periodo_anterior": anio < periodo_anual_vigente(),
+		"volver": volver,
+	})
 
 
 def _licencia_con_actuacion(pk):
