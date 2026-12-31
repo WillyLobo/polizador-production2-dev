@@ -308,7 +308,7 @@ sentry-sdk==2.72.0
     # via -r requirements.in
 six==1.17.0
     # via python-dateutil
-sqlparse==0.6.0
+sqlparse==0.6.1
     # via
     #   django
     #   django-debug-toolbar
